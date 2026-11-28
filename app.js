@@ -184,8 +184,9 @@
     return s;
   }
 
-  /* порядок упражнений в дне: крупные многосуставные → изоляция крупных мышц
-     → плечи и трапеции → руки → икры → пресс (ACSM: большие группы раньше) */
+  /* порядок упражнений в дне: вся группа мышцы идёт подряд, без возвратов
+     (ноги → спина → грудь → плечи → трапеции → руки → икры → пресс).
+     Внутри группы — база → изоляция. */
   var PAT_RANK = {
     squat: 0, hinge: 0, lunge: 0, hpull: 0, vpull: 0, hpush: 0, vpush: 0,
     quad_iso: 1, ham_iso: 1, glute_iso: 1, chest_iso: 1, lat_iso: 1,
@@ -193,20 +194,30 @@
     biceps: 3, triceps: 3, calves: 4, core: 5
   };
   var GROUP_RANK = {
-    quads: 0, ham: 1, glutes: 2, back: 3, chest: 4,
-    shoulders: 5, traps: 6, biceps: 7, triceps: 8, calves: 9, abs: 10
+    quads: 0, ham: 0, glutes: 0,
+    back: 1, chest: 2, shoulders: 3, traps: 4,
+    biceps: 5, triceps: 6, calves: 7, abs: 8
   };
+
+  function groupRank(ex) {
+    if (!ex) return 9;
+    /* упражнения на пресс/хват (например, фермерская) уходят в конец,
+       даже если в справочнике отнесены к спине */
+    if (ex.pat === 'core') return GROUP_RANK.abs;
+    var r = GROUP_RANK[ex.g];
+    return r === undefined ? 9 : r;
+  }
 
   function orderItems(items) {
     return items.slice().sort(function (a, b) {
       var ea = byId(a.exId), eb = byId(b.exId);
       if (!ea || !eb) return 0;
+      var ga = groupRank(ea), gb = groupRank(eb);
+      if (ga !== gb) return ga - gb;
       var ra = PAT_RANK[ea.pat], rb = PAT_RANK[eb.pat];
       ra = ra === undefined ? 9 : ra;
       rb = rb === undefined ? 9 : rb;
-      if (ra !== rb) return ra - rb;
-      var ga = GROUP_RANK[ea.g], gb = GROUP_RANK[eb.g];
-      return (ga === undefined ? 9 : ga) - (gb === undefined ? 9 : gb);
+      return ra - rb;
     });
   }
 
@@ -1137,7 +1148,7 @@
     save: save, go: go, toast: toast, render: render, esc: esc, num: num, clamp: clamp,
     kg: kg, mmss: mmss, mins: mins, plural: plural, dateShort: dateShort, dateLong: dateLong,
     byId: byId, pool: pool, isAvailable: isAvailable, scheme: scheme, itemFrom: itemFrom,
-    orderItems: orderItems, PAT_RANK: PAT_RANK,
+    orderItems: orderItems, groupRank: groupRank, PAT_RANK: PAT_RANK,
     generateProgram: generateProgram, regenerateDay: regenerateDay, pruneProgram: pruneProgram,
     weekVolume: weekVolume, weekFrequency: weekFrequency, volTarget: volTarget,
     VOL_TARGET: VOL_TARGET, muscleAffinity: muscleAffinity,

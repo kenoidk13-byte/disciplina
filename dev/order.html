@@ -13,9 +13,12 @@
     var r = DS.PAT_RANK[e.pat];
     return r === undefined ? 9 : r;
   }
+  function grp(it) { return DS.groupRank(DS.byId(it.exId)); }
   function sortedDay(items) {
     for (var i = 1; i < items.length; i++) {
-      if (key(items[i - 1]) > key(items[i])) return false;
+      var a = items[i - 1], b = items[i];
+      if (grp(a) > grp(b)) return false;              // группа не возвращается
+      if (grp(a) === grp(b) && key(a) > key(b)) return false; // база раньше изоляции
     }
     return true;
   }
@@ -24,7 +27,7 @@
     if (!S.selected.length) S.selected = D.EXERCISES.map(function (e) { return e.id; });
     S.onboarded = true;
 
-    /* вся программа: база раньше изоляции, крупные раньше мелких */
+    /* вся программа: группы идут подряд, крупные раньше мелких */
     var bad = [], days = 0;
     ['mass', 'maintain', 'cut'].forEach(function (goal) {
       [2, 3, 4].forEach(function (n) {
@@ -43,7 +46,8 @@
         });
       });
     });
-    ck('порядок во всех днях: база → изоляция', bad.length === 0, bad[0] || (days + ' дней'));
+    ck('порядок во всех днях: группы подряд, внутри база → изоляция',
+      bad.length === 0, bad[0] || (days + ' дней'));
 
     /* в каждом дне первое упражнение — многосуставное */
     S.goal = 'mass'; S.daysPerWeek = 4; S.buildMode = 'auto'; DS.generateProgram();
@@ -87,6 +91,13 @@
     ck('грудь → плечи → трапеции → руки',
       chainOrder.join(',') === 'db_fly,front_raise,shrug_bb,bb_curl,pushdown',
       chainOrder.join(' → '));
+
+    /* ноги не возвращаются после спины и груди */
+    var mix = ['bb_row', 'leg_ext', 'squat', 'db_fly'];
+    var mixOrder = DS.orderItems(mix.map(function (id) { return { exId: id }; }))
+      .map(function (it) { return it.exId; });
+    ck('ноги идут подряд: присед → разгибания → спина → грудь',
+      mixOrder.join(',') === 'squat,leg_ext,bb_row,db_fly', mixOrder.join(' → '));
 
     /* сортировка не ломает длительность */
     S.goal = 'mass'; S.daysPerWeek = 3; S.buildMode = 'auto'; DS.generateProgram();
