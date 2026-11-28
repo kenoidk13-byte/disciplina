@@ -28,7 +28,9 @@
   ck('поиск: список отрисован', base > 40, base);
 
   type('гипер');
-  ck('поиск: гиперэкстензия найдена', qa('.pick').length === 1 && /Гиперэкстензия/.test(q('.pick').textContent), qa('.pick').length);
+  var giper = Array.prototype.map.call(qa('.pick'), function (el) { return el.textContent; }).join(' ');
+  ck('поиск: гиперэкстензия найдена', qa('.pick').length === 2 && /Гиперэкстензия/.test(giper) &&
+    /Обратная гиперэкстензия/.test(giper), qa('.pick').length);
   ck('поиск: фокус не потерян', document.activeElement && document.activeElement.id === 'exq');
   ck('поиск: кнопка очистки видна', q('.pick-clear') && q('.pick-clear').style.display !== 'none');
 
@@ -52,7 +54,7 @@
   q('.chip[data-v="bodyweight"]').click();
   ck('инвентарь: свой вес включён', S.equipment.indexOf('bodyweight') !== -1);
   type('гипер');
-  ck('поиск: снова нашлась', qa('.pick').length === 1, qa('.pick').length);
+  ck('поиск: снова нашлась', qa('.pick').length === 2, qa('.pick').length);
   ck('поиск: запрос сохранился после рендера', q('#exq').value === 'гипер', q('#exq').value);
 
   var had = S.selected.indexOf('hyperext') !== -1;

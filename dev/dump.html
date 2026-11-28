@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>dump</title></head><body>
+<pre id="out"></pre>
+<script src="../data.js"></script><script src="../app.js"></script>
+<script>
+(function () {
+  var DS = window.DS, D = window.D, S = DS.S;
+  S.selected = D.EXERCISES.map(function (e) { return e.id; });
+  S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+  S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
+  S.history = []; S.active = null;
+  var out = [];
+  [2, 3, 4].forEach(function (n) {
+    S.daysPerWeek = n; S.goal = 'mass'; S.program = null;
+    DS.generateProgram();
+    out.push('===== ' + n + ' дней =====');
+    S.program.days.forEach(function (d) {
+      out.push('--- ' + d.name + ' (' + Math.round(DS.daySeconds(d.items) / 60) + ' мин, ' + d.items.length + ' упр)');
+      d.items.forEach(function (it) {
+        var e = DS.byId(it.exId);
+        out.push('  ' + e.n + ' [' + e.g + '/' + e.pat + '] ' + it.sets + 'x' + it.lo + '–' + it.hi + ' отд ' + it.rest);
+      });
+    });
+    var freq = DS.weekFrequency(), vol = DS.weekVolume();
+    out.push('частота: ' + Object.keys(freq).map(function (k) { return k + '=' + freq[k]; }).join(' '));
+    out.push('объём:   ' + Object.keys(vol).map(function (k) { return k + '=' + Math.round(vol[k] * 10) / 10; }).join(' '));
+  });
+  document.getElementById('out').textContent = out.join('\n');
+})();
+</script></body></html>

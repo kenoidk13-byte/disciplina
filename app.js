@@ -266,14 +266,15 @@
 
   /* ---------------- недельный объём ----------------
      Ориентиры: 10–20 подходов на мышцу в неделю (Хелмс, Ниппард,
-     Шёнфельд), частота 2+, RIR 1–3 на базе и 0–2 на изоляции.
+     Шёнфельд), 2 смежные группы за тренировку по методике tvoytrener.com,
+     RIR 1–3 на базе и 0–2 на изоляции.
      Косвенная работа от базовых движений считается за 0.4–0.5 подхода. */
 
   var VOL_TARGET = {
     chest: [10, 20], back: [10, 20], shoulders: [9, 18],
     biceps: [8, 16], triceps: [8, 16],
-    quads: [10, 20], ham: [8, 16], glutes: [8, 16],
-    calves: [8, 14], abs: [6, 12], traps: [4, 10]
+    quads: [10, 20], ham: [6, 14], glutes: [8, 16],
+    calves: [5, 14], abs: [6, 12], traps: [4, 10]
   };
 
   var PAT_AFF = {
@@ -284,6 +285,7 @@
     hpull: { back: 1, biceps: 0.5 },
     vpull: { back: 1, biceps: 0.5 },
     rear_delt: { shoulders: 1, back: 0.25 },
+    lat_iso: { back: 1 },
     core: { abs: 1 }
   };
 
@@ -294,6 +296,9 @@
 
   function muscleAffinity(ex) {
     var a;
+    /* пресс/хват (фермерская, ролик) считается прессом, даже если
+       в справочнике отнесён к спине */
+    if (ex.pat === 'core') return { abs: 1 };
     if (ex.pat === 'hinge') {
       /* таз: ягодичный мост/траст — ягодицы, остальное — бицепс бедра */
       a = ex.g === 'glutes'
@@ -309,9 +314,13 @@
   }
 
   function primaryMuscle(ex) {
+    if (ex.pat === 'core') return 'abs';
     if (ex.pat === 'hinge') return ex.g === 'glutes' ? 'glutes' : 'ham';
     return PAT_PRIMARY[ex.pat] || ex.g;
   }
+
+  /* в дне по 2–4 упражнения на группу; пресс — одно упражнение */
+  function groupCap(m, cap) { return m === 'abs' ? 1 : (cap || 2); }
 
   function addVolume(vol, ex, sets) {
     var a = muscleAffinity(ex);
@@ -358,23 +367,24 @@
     var t = VOL_TARGET[m] || [8, 16];
     /* за 2 тренировки по 50–70 минут 10+ подходов на все мышцы не влезает:
        цель снижена, но остаётся выше поддерживающего минимума */
+    if (S.goal === 'cut') t = [Math.floor(t[0] * 0.8), Math.round(t[1] * 0.9)];
     if (clamp(S.daysPerWeek, 2, 4) === 2) {
-      return [Math.round(t[0] * 0.7), Math.round(t[1] * 0.9)];
+      return [Math.floor(t[0] * 0.7), Math.round(t[1] * 0.9)];
     }
     return t.slice();
   }
 
+  /* в день берём только упражнения, чья основная мышца есть в плане дня:
+     побочная нагрузка (жим на трицепс, подтягивания на бицепс) не делает
+     их упражнениями на эти группы */
   function inScope(ex, scope) {
-    if (!scope) return true;
-    if (scope.indexOf(primaryMuscle(ex)) !== -1) return true;
-    var a = muscleAffinity(ex);
-    return Object.keys(a).some(function (m) { return a[m] >= 0.5 && scope.indexOf(m) !== -1; });
+    return !scope || scope.indexOf(primaryMuscle(ex)) !== -1;
   }
 
   function fitDay(items, ctx) {
     if (!items.length) return items;
     var setCap = S.goal === 'cut' ? 4 : 5;
-    var restCap = S.goal === 'mass' ? 180 : S.goal === 'maintain' ? 150 : 120;
+    var restCap = S.goal === 'mass' ? 210 : S.goal === 'maintain' ? 150 : 120;
 
     function addSets(checkVolume) {
       var guard = 0;
@@ -484,7 +494,7 @@
     };
   }
 
-  function needScore(ex, ctx, dayPrimary) {
+  function needScore(ex, ctx, dayPrimary, cap) {
     var a = muscleAffinity(ex);
     var s = 0;
     Object.keys(a).forEach(function (m) {
@@ -496,7 +506,7 @@
       if (cur >= t[1] - 1) s -= 25 * w;
       else if (cur + 3 * w > t[1]) s -= 12 * w;
     });
-    if ((dayPrimary[primaryMuscle(ex)] || 0) >= 2) s -= 1000;
+    if ((dayPrimary[primaryMuscle(ex)] || 0) >= groupCap(primaryMuscle(ex), cap)) s -= 1000;
     if (ctx.exUse[ex.id]) s -= 40;
     if (ctx.recent[ex.id]) s -= 8;
     if (ex.lvl > 2) s -= 2.5;
@@ -511,11 +521,11 @@
     return out.length ? out : cands;
   }
 
-  function bestByScore(cands, ctx, dayPrimary, dayIds) {
+  function bestByScore(cands, ctx, dayPrimary, dayIds, cap) {
     var best = null, bestScore = -1e9;
     cands.forEach(function (e) {
       if (dayIds[e.id]) return;
-      var sc = needScore(e, ctx, dayPrimary);
+      var sc = needScore(e, ctx, dayPrimary, cap);
       if (sc > bestScore) { bestScore = sc; best = e; }
     });
     return best;
@@ -559,12 +569,13 @@
     return true;
   }
 
-  function slotCandidates(ctx, slot, dayIds, dayPrimary, scope, relaxCap) {
+  function slotCandidates(ctx, slot, dayIds, dayPrimary, scope, relaxCap, cap) {
     return ctx.pool.filter(function (e) {
       if (slot.pats.indexOf(e.pat) === -1) return false;
       if (!inScope(e, scope)) return false;
       if (dayIds[e.id]) return false;
-      if (!relaxCap && (dayPrimary[primaryMuscle(e)] || 0) >= 2) return false;
+      var pm = primaryMuscle(e);
+      if (!relaxCap && (dayPrimary[pm] || 0) >= groupCap(pm, cap)) return false;
       return true;
     });
   }
@@ -589,14 +600,16 @@
     var items = [], dayIds = {}, dayPrimary = {};
     var scope = spec.scope || null;
     var maxEx = spec.maxEx || 8;
+    var cap = spec.cap || 2;   /* сколько упражнений на одну мышцу в дне */
 
     (spec.slots || []).forEach(function (slot) {
+      if (items.length >= maxEx) return;
       function unused(list) {
         return list.filter(function (e) { return !ctx.exUse[e.id]; });
       }
-      var cands = unused(slotCandidates(ctx, slot, dayIds, dayPrimary, scope, false));
+      var cands = unused(slotCandidates(ctx, slot, dayIds, dayPrimary, scope, false, cap));
       if (!cands.length) {
-        var relaxed = slotCandidates(ctx, slot, dayIds, dayPrimary, scope, true);
+        var relaxed = slotCandidates(ctx, slot, dayIds, dayPrimary, scope, true, cap);
         cands = unused(relaxed);
         /* паттерн исчерпан: берём неиспользованное упражнение той же мышцы,
            чтобы не повторять одно и то же в течение недели */
@@ -605,7 +618,7 @@
           cands = ctx.pool.filter(function (e) {
             var pm = primaryMuscle(e);
             return !dayIds[e.id] && !ctx.exUse[e.id] && inScope(e, scope) &&
-              ms.indexOf(pm) !== -1 && (dayPrimary[pm] || 0) < 2;
+              ms.indexOf(pm) !== -1 && (dayPrimary[pm] || 0) < groupCap(pm, cap);
           });
         }
         /* совсем нет вариантов — повторяем упражнение */
@@ -613,18 +626,20 @@
       }
       if (!cands.length) return;
       var pick = hingeOptions(cands, slot);
-      pick = pick ? lruPick(pick, ctx) : bestByScore(cands, ctx, dayPrimary, dayIds);
+      pick = pick ? lruPick(pick, ctx) : bestByScore(cands, ctx, dayPrimary, dayIds, cap);
       takeScored(items, dayIds, dayPrimary, ctx, pick, slot.pats);
     });
 
     /* добиваем день упражнениями самых отстающих по объёму мышц */
     while (items.length < maxEx) {
-      var extra = fresh(ctx.pool.filter(function (e) {
-        return !dayIds[e.id] && inScope(e, scope) && (dayPrimary[primaryMuscle(e)] || 0) < 2 &&
+      /* добираем только упражнения, которых ещё не было на этой неделе */
+      var extra = ctx.pool.filter(function (e) {
+        return !dayIds[e.id] && !ctx.exUse[e.id] && inScope(e, scope) &&
+          (dayPrimary[primaryMuscle(e)] || 0) < groupCap(primaryMuscle(e), cap) &&
           !overHigh(e, ctx.vol);
-      }), ctx);
+      });
       if (!extra.length) break;
-      var best = bestByScore(extra, ctx, dayPrimary, dayIds);
+      var best = bestByScore(extra, ctx, dayPrimary, dayIds, cap);
       if (!best) break;
       takeScored(items, dayIds, dayPrimary, ctx, best);
     }
@@ -633,7 +648,7 @@
     while (items.length < 5) {
       var any = fresh(ctx.pool.filter(function (e) { return !dayIds[e.id]; }), ctx);
       if (!any.length) break;
-      takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds));
+      takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds, cap));
     }
 
     return orderItems(fitDay(items, ctx));
@@ -718,6 +733,7 @@
     var order = CUSTOM_ORDER.filter(function (g) { return groups.indexOf(g) !== -1; });
     if (!order.length) return [];
 
+    var cap = 3;   /* предел упражнений на группу внутри конструктора */
     var counts = {}, seq = [], guard = 0;
     order.forEach(function (g) { counts[g] = 0; });
     while (seq.length < 7 && guard < 60) {
@@ -741,7 +757,7 @@
       cands = fresh(cands, ctx);
       if (!cands.length) return;
 
-      var chosen = pat === 'hinge' ? lruPick(cands, ctx) : bestByScore(cands, ctx, dayPrimary, dayIds);
+      var chosen = pat === 'hinge' ? lruPick(cands, ctx) : bestByScore(cands, ctx, dayPrimary, dayIds, cap);
       takeScored(items, dayIds, dayPrimary, ctx, chosen, pat ? [pat] : null);
     });
 
@@ -749,10 +765,10 @@
     while (items.length < 8) {
       var extra = fresh(ctx.pool.filter(function (e) {
         return !dayIds[e.id] && mine.indexOf(e.g) !== -1 &&
-          (dayPrimary[primaryMuscle(e)] || 0) < 2 && !overHigh(e, ctx.vol);
+          (dayPrimary[primaryMuscle(e)] || 0) < groupCap(primaryMuscle(e), cap) && !overHigh(e, ctx.vol);
       }), ctx);
       if (!extra.length) break;
-      var best = bestByScore(extra, ctx, dayPrimary, dayIds);
+      var best = bestByScore(extra, ctx, dayPrimary, dayIds, cap);
       if (!best) break;
       takeScored(items, dayIds, dayPrimary, ctx, best);
     }
@@ -763,14 +779,14 @@
         return !dayIds[e.id] && mine.indexOf(e.g) !== -1;
       }), ctx);
       if (!any.length) break;
-      takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds));
+      takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds, cap));
     }
 
     return orderItems(fitDay(items, ctx));
   }
 
   function templateSpec(tpl, key) {
-    return { key: key, name: tpl.name, scope: null, maxEx: 8, slots: tpl.slots };
+    return { key: key, name: tpl.name, scope: null, maxEx: 8, cap: tpl.cap || 2, slots: tpl.slots };
   }
 
   function generateProgram() {
@@ -815,8 +831,8 @@
       }
     }
 
-    /* авто: 2–3 дня фулбоди, 4 дня верх/низ — по рекомендациям
-       Helms / Nippard / RP: 2+ тренировки на мышцу и 10–20 подходов */
+    /* авто: по методике tvoytrener.com — 2 смежные группы в день,
+       по 2–4 упражнения на группу; объём 10–20 подходов в неделю */
     var split = D.SPLITS[count] || D.SPLITS[3];
     split.forEach(function (spec, i) {
       if (i >= count) return;
@@ -1117,7 +1133,7 @@
     }
 
     var d = new Date();
-    var demoDays = ['Всё тело A', 'Тяга и плечи', 'Всё тело C'];
+    var demoDays = ['Грудь и спина', 'Ноги и плечи', 'Бицепс и трицепс'];
     var backs = [3, 6, 9, 14, 21, 30, 44, 60];
     var acc = ['rdl', 'ohp', 'bb_curl', 'leg_press', 'db_row', 'pushdown', 'lat_raise', 'plank'];
     S.history = backs.map(function (back, i) {

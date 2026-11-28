@@ -151,7 +151,23 @@ var D = (function () {
     ['band_press', 'Жим резинки стоя', 'shoulders', 'vpush', 'bands', 1],
     ['band_curl', 'Сгибания с резинкой', 'biceps', 'biceps', 'bands', 1],
     ['band_pull_apart', 'Разведения резинки', 'shoulders', 'rear_delt', 'bands', 1],
-    ['band_squat', 'Приседания с резинкой', 'quads', 'squat', 'bands', 1]
+    ['band_squat', 'Приседания с резинкой', 'quads', 'squat', 'bands', 1],
+
+    /* из базы tvoytrener.com (Тимко Илья): упражнения и нагрузка по мышцам
+       сверены со страницами tvoytrener.com/yprajnenia/ и программами
+       /metodiki_obhcie/ (сила, масса, базовый комплекс) */
+    ['gakk', 'Наклоны в ГАКК тренажёре', 'back', 'lat_iso', 'machine', 2],
+    ['gakk_squat', 'Приседания в ГАКК-тренажёре', 'quads', 'squat', 'machine', 1],
+    ['reverse_hyperext', 'Обратная гиперэкстензия', 'glutes', 'hinge', 'bodyweight', 1],
+    ['pullup_wide', 'Подтягивания широким хватом', 'back', 'vpull', 'bodyweight', 1],
+    ['pullup_behind', 'Подтягивания за голову', 'back', 'vpull', 'bodyweight', 2],
+    ['upright_row', 'Протяжка со штангой', 'shoulders', 'vpush', 'barbell', 2],
+    ['oh_press_behind', 'Жим штанги из-за головы', 'shoulders', 'vpush', 'barbell', 2],
+    ['french_db', 'Французский жим гантелями лёжа', 'triceps', 'triceps', 'dumbbell', 1],
+    ['crunch_incline', 'Скручивания на наклонной лавке', 'abs', 'core', 'bodyweight', 1],
+    ['crunch_machine', 'Скручивания на тренажёре', 'abs', 'core', 'machine', 1],
+    ['leg_raise_bench', 'Подъём ног на наклонной скамье', 'abs', 'core', 'bodyweight', 1],
+    ['reverse_crunch', 'Скручивания с поднятыми ногами', 'abs', 'core', 'bodyweight', 1]
   ];
 
   var EXERCISES = RAW.map(function (r) {
@@ -197,104 +213,97 @@ var D = (function () {
     ] }
   ];
 
-  /* Недельные сплиты для авто-режима.
-     Слоты задают приоритетные паттерны, генератор добивает день
-     упражнениями самых отстающих по недельному объёму мышц.
-     2 и 3 дня — фулбоди (каждая мышца 2–3 раза в неделю),
-     4 дня — верх/низ (верх и низ по два раза). */
+  /* Недельные сплиты по методике tvoytrener.com (Тимко Илья):
+     за тренировку 2 смежные группы мышц, по 2–4 упражнения на группу.
+     Слоты задают приоритетные паттерны, генератор добирает день
+     отстающими по недельному объёму мышцами. Порядок групп внутри дня
+     задаётся orderItems: ноги → спина → грудь → плечи → трапеции →
+     бицепс → трицепс → икры → пресс, без возвратов. */
+
+  var LEGS_2 = [
+    { pats: ['squat', 'lunge'], t: 'Приседание' },
+    { pats: ['quad_iso'], t: 'Квадрицепс' },
+    { pats: ['hinge', 'ham_iso'], t: 'Бицепс бедра' },
+    { pats: ['glute_iso'], t: 'Ягодицы' },
+    { pats: ['vpush'], t: 'Плечи' },
+    { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
+    { pats: ['calves'], t: 'Икры' },
+    { pats: ['core'], t: 'Пресс' }
+  ];
+  var BACK_CHEST = [
+    { pats: ['vpull', 'hpull'], t: 'Тяга' },
+    { pats: ['hpull', 'vpull'], t: 'Тяга' },
+    { pats: ['lat_iso'], t: 'Широчайшие' },
+    { pats: ['hpush'], t: 'Жим' },
+    { pats: ['hpush'], t: 'Жим' },
+    { pats: ['chest_iso'], t: 'Грудь' },
+    { pats: ['core'], t: 'Пресс' }
+  ];
+  var ARMS = [
+    { pats: ['biceps'], t: 'Бицепс' },
+    { pats: ['biceps'], t: 'Бицепс' },
+    { pats: ['biceps'], t: 'Бицепс' },
+    { pats: ['triceps'], t: 'Трицепс' },
+    { pats: ['triceps'], t: 'Трицепс' },
+    { pats: ['triceps'], t: 'Трицепс' },
+    { pats: ['vpull', 'hpull'], t: 'Спина' },
+    { pats: ['core'], t: 'Пресс' }
+  ];
+
   var SPLITS = {
     2: [
-      { key: 'A', name: 'Всё тело A', scope: null, maxEx: 9, slots: [
-        { pats: ['squat', 'lunge'], t: 'Приседание' },
-        { pats: ['hpush'], t: 'Жим' },
+      { key: 'A', name: 'Ноги и плечи', scope: ['quads', 'ham', 'glutes', 'shoulders', 'calves', 'abs'], cap: 3, maxEx: 8, slots: LEGS_2 },
+      { key: 'B', name: 'Спина и грудь', scope: ['back', 'chest', 'biceps', 'triceps', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
         { pats: ['vpull', 'hpull'], t: 'Тяга' },
-        { pats: ['hinge'], t: 'Таз' },
-        { pats: ['delt_iso'], t: 'Дельты' },
+        { pats: ['hpull', 'vpull'], t: 'Тяга' },
+        { pats: ['lat_iso'], t: 'Широчайшие' },
+        { pats: ['hpush'], t: 'Жим' },
+        { pats: ['chest_iso'], t: 'Грудь' },
         { pats: ['biceps'], t: 'Бицепс' },
         { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['core'], t: 'Пресс' }
-      ] },
-      { key: 'B', name: 'Всё тело B', scope: null, maxEx: 9, slots: [
-        { pats: ['lunge', 'squat'], t: 'Ноги' },
-        { pats: ['hpush'], t: 'Жим' },
-        { pats: ['hpull', 'vpull'], t: 'Тяга' },
-        { pats: ['ham_iso'], t: 'Бицепс бедра' },
-        { pats: ['glute_iso'], t: 'Ягодицы' },
-        { pats: ['vpush'], t: 'Плечи' },
-        { pats: ['biceps'], t: 'Бицепс' },
-        { pats: ['calves'], t: 'Икры' },
-        { pats: ['core'], t: 'Пресс' }
+        { pats: ['triceps'], t: 'Трицепс' }
       ] }
     ],
     3: [
-      { key: 'A', name: 'Всё тело A', scope: null, maxEx: 8, slots: [
-        { pats: ['squat', 'lunge'], t: 'Приседание' },
-        { pats: ['hpush'], t: 'Жим' },
-        { pats: ['vpull', 'hpull'], t: 'Тяга' },
-        { pats: ['hinge'], t: 'Таз' },
-        { pats: ['delt_iso'], t: 'Дельты' },
-        { pats: ['biceps'], t: 'Бицепс' },
-        { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['core'], t: 'Пресс' }
-      ] },
-      { key: 'B', name: 'Всё тело B', scope: null, maxEx: 8, slots: [
-        { pats: ['lunge', 'squat'], t: 'Ноги' },
-        { pats: ['hpush'], t: 'Жим' },
-        { pats: ['hpull', 'vpull'], t: 'Тяга' },
-        { pats: ['ham_iso'], t: 'Бицепс бедра' },
-        { pats: ['glute_iso'], t: 'Ягодицы' },
-        { pats: ['vpush'], t: 'Плечи' },
-        { pats: ['calves'], t: 'Икры' },
-        { pats: ['core'], t: 'Пресс' },
-        { pats: ['biceps'], t: 'Бицепс' }
-      ] },
-      { key: 'C', name: 'Всё тело C', scope: null, maxEx: 8, slots: [
-        { pats: ['squat', 'lunge'], t: 'Ноги' },
-        { pats: ['hpush'], t: 'Жим' },
-        { pats: ['vpull', 'hpull'], t: 'Тяга' },
-        { pats: ['hinge', 'glute_iso'], t: 'Таз' },
-        { pats: ['rear_delt', 'delt_iso'], t: 'Плечи' },
-        { pats: ['biceps'], t: 'Бицепс' },
-        { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['calves'], t: 'Икры' }
-      ] }
+      { key: 'A', name: 'Грудь и спина', scope: ['chest', 'back', 'abs'], cap: 3, maxEx: 8, slots: BACK_CHEST },
+      { key: 'B', name: 'Ноги и плечи', scope: ['quads', 'ham', 'glutes', 'shoulders', 'calves', 'abs'], cap: 3, maxEx: 8, slots: LEGS_2 },
+      { key: 'C', name: 'Бицепс и трицепс', scope: ['biceps', 'triceps', 'back', 'abs'], cap: 3, maxEx: 8, slots: ARMS }
     ],
     4: [
-      { key: 'A', name: 'Верх A', scope: ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'abs'], maxEx: 9, slots: [
-        { pats: ['hpush'], t: 'Жим' },
-        { pats: ['vpull'], t: 'Вертикальная тяга' },
-        { pats: ['vpush'], t: 'Плечи' },
-        { pats: ['hpull'], t: 'Горизонтальная тяга' },
-        { pats: ['delt_iso'], t: 'Дельты' },
-        { pats: ['biceps'], t: 'Бицепс' },
-        { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['core'], t: 'Пресс' }
-      ] },
-      { key: 'B', name: 'Низ A', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], maxEx: 8, slots: [
-        { pats: ['squat'], t: 'Приседание' },
-        { pats: ['hinge'], t: 'Таз' },
+      { key: 'A', name: 'Ноги и икры', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], cap: 3, maxEx: 8, slots: [
+        { pats: ['squat', 'lunge'], t: 'Приседание' },
         { pats: ['quad_iso'], t: 'Квадрицепс' },
-        { pats: ['ham_iso'], t: 'Бицепс бедра' },
+        { pats: ['hinge', 'ham_iso'], t: 'Бицепс бедра' },
         { pats: ['glute_iso'], t: 'Ягодицы' },
+        { pats: ['calves'], t: 'Икры' },
         { pats: ['calves'], t: 'Икры' },
         { pats: ['core'], t: 'Пресс' }
       ] },
-      { key: 'C', name: 'Верх B', scope: ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'abs'], maxEx: 8, slots: [
+      { key: 'B', name: 'Спина и бицепс', scope: ['back', 'biceps', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
+        { pats: ['vpull', 'hpull'], t: 'Тяга' },
+        { pats: ['hpull', 'vpull'], t: 'Тяга' },
+        { pats: ['lat_iso'], t: 'Широчайшие' },
+        { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['traps'], t: 'Трапеции' },
+        { pats: ['core'], t: 'Пресс' }
+      ] },
+      { key: 'C', name: 'Грудь и трицепс', scope: ['chest', 'triceps', 'abs'], cap: 3, maxEx: 8, slots: [
         { pats: ['hpush'], t: 'Жим' },
-        { pats: ['hpull'], t: 'Тяга' },
+        { pats: ['hpush'], t: 'Жим' },
         { pats: ['chest_iso'], t: 'Грудь' },
-        { pats: ['rear_delt'], t: 'Задняя дельта' },
-        { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['triceps'], t: 'Трицепс' },
+        { pats: ['triceps'], t: 'Трицепс' },
         { pats: ['triceps'], t: 'Трицепс' },
         { pats: ['core'], t: 'Пресс' }
       ] },
-      { key: 'D', name: 'Низ B', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], maxEx: 8, slots: [
-        { pats: ['lunge', 'squat'], t: 'Ноги' },
-        { pats: ['hinge'], t: 'Таз' },
-        { pats: ['quad_iso'], t: 'Квадрицепс' },
-        { pats: ['ham_iso'], t: 'Бицепс бедра' },
-        { pats: ['glute_iso'], t: 'Ягодицы' },
-        { pats: ['calves'], t: 'Икры' },
+      { key: 'D', name: 'Плечи и трапеции', scope: ['shoulders', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
+        { pats: ['vpush'], t: 'Жим' },
+        { pats: ['vpush'], t: 'Жим' },
+        { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
+        { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
+        { pats: ['traps'], t: 'Трапеции' },
         { pats: ['core'], t: 'Пресс' }
       ] }
     ]

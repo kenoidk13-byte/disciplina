@@ -24,8 +24,11 @@
     var MAIN = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'ham', 'glutes', 'calves', 'abs'];
     var DAYS = [2, 3, 4];
     var GOALS = ['mass', 'maintain', 'cut'];
-    var names = { 2: ['Всё тело A', 'Всё тело B'], 3: ['Всё тело A', 'Всё тело B', 'Всё тело C'],
-      4: ['Верх A', 'Низ A', 'Верх B', 'Низ B'] };
+    var names = {
+      2: ['Ноги и плечи', 'Спина и грудь'],
+      3: ['Грудь и спина', 'Ноги и плечи', 'Бицепс и трицепс'],
+      4: ['Ноги и икры', 'Спина и бицепс', 'Грудь и трицепс', 'Плечи и трапеции']
+    };
 
     GOALS.forEach(function (goal) {
       S.goal = goal;
@@ -53,9 +56,11 @@
         });
         ck(tag + ': без повторов в неделю', dup.length === 0, dup.join(','));
 
-        var freq = DS.weekFrequency(), lowF = MAIN.filter(function (m) { return (freq[m] || 0) < 2; });
-        ck(tag + ': частота 2+', lowF.length === 0,
-          lowF.map(function (m) { return D.GROUP[m] + '=' + (freq[m] || 0); }).join(',') || 'все 2+');
+        /* по методике tvoytrener.com каждую группу тренируем 1 раз в неделю,
+           но по несколько упражнений подряд */
+        var freq = DS.weekFrequency(), lowF = MAIN.filter(function (m) { return (freq[m] || 0) < 1; });
+        ck(tag + ': частота 1+', lowF.length === 0,
+          lowF.map(function (m) { return D.GROUP[m] + '=' + (freq[m] || 0); }).join(',') || 'все 1+');
 
         var vol = DS.weekVolume(), low = [], high = [];
         MAIN.forEach(function (m) {

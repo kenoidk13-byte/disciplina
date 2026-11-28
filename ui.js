@@ -954,10 +954,10 @@
 
       '<div class="sect"><span class="eyebrow">Методика</span><div class="card list">' +
       '<div class="met"><b>Объём</b><span>10–20 подходов на мышцу в неделю, косвенная работа учтена</span></div>' +
-      '<div class="met"><b>Частота</b><span>Каждая мышца 2+ раза в неделю — 2–3 фулбоди или верх/низ</span></div>' +
+      '<div class="met"><b>Частота</b><span>2 смежные группы за тренировку, 1 раз в неделю — по методике tvoytrener.com</span></div>' +
       '<div class="met"><b>Интенсивность</b><span>База 1–3 RIR, изоляция 0–2 RIR в последнем подходе</span></div>' +
       '<div class="met"><b>Разгрузка</b><span>После 6 недель — минус 40% подходов на неделю</span></div>' +
-      '</div><p class="hint">Helms, Nippard, Schoenfeld, Renaissance Periodization.</p></div>' +
+      '</div><p class="hint">Упражнения и сборка дней: tvoytrener.com (Тимко Илья). Объём и интенсивность: Helms, Nippard, Schoenfeld, Renaissance Periodization.</p></div>' +
 
       '<div class="sect"><button class="btn dan" data-act="reset">Сбросить всё</button></div>' +
 

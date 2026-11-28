@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>site</title>
+<link rel="stylesheet" href="../app.css"></head><body>
+<div id="app" class="app"></div>
+<pre id="out" style="padding:14px;font-size:12px;white-space:pre-wrap;color:#9f9"></pre>
+<script src="../data.js"></script><script src="../app.js"></script><script src="../ui.js"></script>
+<script>
+(function () {
+  var log = [];
+  function ck(n, c, x) { log.push((c ? 'OK   ' : 'FAIL ') + n + (x !== undefined ? ' :: ' + x : '')); }
+  try {
+    var DS = window.DS, D = window.D, S = DS.S;
+    S.selected = D.EXERCISES.map(function (e) { return e.id; });
+    S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+    S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
+    S.history = []; S.active = null; S.goal = 'mass';
+
+    /* база упражнений tvoytrener.com */
+    ck('каталог > 100', D.EXERCISES.length > 100, D.EXERCISES.length);
+    var need = ['gakk', 'gakk_squat', 'hyperext', 'reverse_hyperext', 'bb_row_rev', 'bb_curl_rev',
+      'pullup_wide', 'pullup_behind', 'pullup_rev', 'upright_row', 'oh_press_behind', 'french_db',
+      'crunch_incline', 'crunch_machine', 'leg_raise_bench', 'reverse_crunch'];
+    var absent = need.filter(function (id) { return !DS.byId(id); });
+    ck('упражнения сайта на месте', absent.length === 0, absent.join(',') || need.length + ' шт.');
+    ck('ГАКК в каталоге', /ГАКК/.test(DS.byId('gakk').n), DS.byId('gakk').n);
+    ck('гиперэкстензия в каталоге', /Гиперэкстензия/.test(DS.byId('hyperext').n), DS.byId('hyperext').n);
+    ck('штанга обратным хватом на бицепс', /обратным хватом/.test(DS.byId('bb_curl_rev').n), DS.byId('bb_curl_rev').n);
+
+    var names = {
+      2: ['Ноги и плечи', 'Спина и грудь'],
+      3: ['Грудь и спина', 'Ноги и плечи', 'Бицепс и трицепс'],
+      4: ['Ноги и икры', 'Спина и бицепс', 'Грудь и трицепс', 'Плечи и трапеции']
+    };
+    /* ожидаемые группы дня: две смежные группы плюс пресс в конце */
+    var scopes = {
+      'Ноги и плечи': ['quads', 'ham', 'glutes', 'shoulders', 'calves', 'abs'],
+      'Спина и грудь': ['back', 'chest', 'biceps', 'triceps', 'traps', 'abs'],
+      'Грудь и спина': ['chest', 'back', 'abs'],
+      'Бицепс и трицепс': ['biceps', 'triceps', 'back', 'abs'],
+      'Ноги и икры': ['quads', 'ham', 'glutes', 'calves', 'abs'],
+      'Спина и бицепс': ['back', 'biceps', 'traps', 'abs'],
+      'Грудь и трицепс': ['chest', 'triceps', 'abs'],
+      'Плечи и трапеции': ['shoulders', 'traps', 'abs']
+    };
+    var RANK = { quads: 0, ham: 0, glutes: 0, back: 1, chest: 2, shoulders: 3,
+      traps: 4, biceps: 5, triceps: 6, calves: 7, abs: 8 };
+    var PRIMARY = { squat: 'quads', lunge: 'quads', hpush: 'chest', vpush: 'shoulders',
+      hpull: 'back', vpull: 'back', core: 'abs' };
+    function muscle(ex) {
+      if (ex.pat === 'core') return 'abs';
+      if (ex.pat === 'hinge') return ex.g === 'glutes' ? 'glutes' : 'ham';
+      return PRIMARY[ex.pat] || ex.g;
+    }
+
+    [2, 3, 4].forEach(function (n) {
+      S.daysPerWeek = n; S.program = null;
+      DS.generateProgram();
+      var tag = n + 'д';
+      ck(tag + ': имена дней', S.program.days.map(function (d) { return d.name; }).join('|') === names[n].join('|'),
+        S.program.days.map(function (d) { return d.name; }).join('|'));
+
+      var seen = {}, dup = [];
+      S.program.days.forEach(function (d) {
+        var allowed = scopes[d.name] || [];
+        ck(tag + ' ' + d.name + ': 7–8 упражнений', d.items.length >= 7 && d.items.length <= 8, d.items.length);
+        ck(tag + ' ' + d.name + ': 50–90 мин', DS.daySeconds(d.items) >= 50 * 60 && DS.daySeconds(d.items) <= 90 * 60,
+          Math.round(DS.daySeconds(d.items) / 60) + ' мин');
+
+        var prev = -1, broken = [], wrong = [];
+        d.items.forEach(function (it) {
+          var ex = DS.byId(it.exId);
+          if (!ex) return;
+          var m = muscle(ex), r = RANK[m] === undefined ? 9 : RANK[m];
+          if (r < prev) broken.push(m);
+          prev = r;
+          if (allowed.indexOf(m) === -1) wrong.push(ex.n + '(' + m + ')');
+          if (seen[it.exId]) dup.push(it.exId);
+          seen[it.exId] = true;
+        });
+        ck(tag + ' ' + d.name + ': группы подряд', broken.length === 0, broken.join(',') || 'без возвратов');
+        ck(tag + ' ' + d.name + ': только группы дня', wrong.length === 0, wrong.join(', ') || 'все в плане');
+      });
+      ck(tag + ': без повторов за неделю', dup.length === 0, dup.join(',') || 'уникальны');
+
+      var freq = DS.weekFrequency();
+      /* трапеции отдельно тренируются в 4-дневном сплите; в 2–3 дня
+         получают нагрузку от тяг, но отдельного дня нет */
+      var low = D.GORDER.filter(function (m) { return m !== 'traps' && (freq[m] || 0) < 1; });
+      ck(tag + ': каждая мышца раз в неделю', low.length === 0,
+        low.map(function (m) { return D.GROUP[m]; }).join(',') || 'все закрыты');
+    });
+  } catch (e) {
+    log.push('ERROR ' + (e && e.message || e) + '\n' + (e && e.stack || ''));
+  }
+  var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0 || l.indexOf('ERROR') === 0; }).length;
+  document.title = fails ? 'FAIL ' + fails : 'PASS';
+  document.getElementById('out').textContent = 'RESULT ' + document.title + '\n\n' + log.join('\n');
+})();
+</script></body></html>
