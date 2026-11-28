@@ -156,9 +156,7 @@
   function byId(id) { return D.BY_ID[id]; }
 
   function pool() {
-    /* все названия есть в справочнике, но растяжка, фейсбилдинг и
-       специфические дисциплины не попадают в автоматическую программу */
-    return S.selected.map(byId).filter(Boolean).filter(function (e) { return e.auto !== false; });
+    return S.selected.map(byId).filter(Boolean);
   }
 
   function isAvailable(ex) {

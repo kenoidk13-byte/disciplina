@@ -16,11 +16,13 @@
     S.history = []; S.active = null; S.goal = 'mass';
 
     /* база упражнений tvoytrener.com */
-    ck('каталог > 460', D.EXERCISES.length > 460, D.EXERCISES.length);
+    ck('каталог > 370', D.EXERCISES.length > 370, D.EXERCISES.length);
     var imported = D.EXERCISES.filter(function (e) { return e.id.indexOf('tt_') === 0; });
-    ck('все 353 названия сайта', imported.length === 353, imported.length);
-    ck('часть — только ручной выбор', imported.some(function (e) { return e.auto === false; }),
-      imported.filter(function (e) { return e.auto === false; }).length + ' шт.');
+    ck('названия сайта без специфических', imported.length === 261, imported.length);
+    var specific = ['tt_facebuilding_centr_lico', 'tt_rastiagka', 'tt_tatl_rivok', 'tt_giri_rivok',
+      'tt_burpee', 'tt_planka', 'tt_prisedania'];
+    var left = specific.filter(function (id) { return !!DS.byId(id); });
+    ck('специфические упражнения удалены', left.length === 0, left.join(',') || specific.length + ' шт.');
     var need = ['gakk', 'gakk_squat', 'hyperext', 'reverse_hyperext', 'bb_row_rev', 'bb_curl_rev',
       'pullup_wide', 'pullup_behind', 'pullup_rev', 'upright_row', 'oh_press_behind', 'french_db',
       'crunch_incline', 'crunch_machine', 'leg_raise_bench', 'reverse_crunch'];
