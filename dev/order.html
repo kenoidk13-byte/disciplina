@@ -80,6 +80,14 @@
         anyCore.items.map(function (it) { return DS.byId(it.exId).n; }).join(' → '));
     }
 
+    /* крупные → мелкие: грудь, плечи, трапеции, руки */
+    var chain = ['shrug_bb', 'bb_curl', 'front_raise', 'db_fly', 'pushdown'];
+    var chainOrder = DS.orderItems(chain.map(function (id) { return { exId: id }; }))
+      .map(function (it) { return it.exId; });
+    ck('грудь → плечи → трапеции → руки',
+      chainOrder.join(',') === 'db_fly,front_raise,shrug_bb,bb_curl,pushdown',
+      chainOrder.join(' → '));
+
     /* сортировка не ломает длительность */
     S.goal = 'mass'; S.daysPerWeek = 3; S.buildMode = 'auto'; DS.generateProgram();
     var short = S.program.days.filter(function (d) { return DS.daySeconds(d.items) < DS.MIN_SESSION; });

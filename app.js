@@ -185,16 +185,16 @@
   }
 
   /* порядок упражнений в дне: крупные многосуставные → изоляция крупных мышц
-     → руки → икры → пресс (ACSM: большие группы и многосуставные раньше) */
+     → плечи и трапеции → руки → икры → пресс (ACSM: большие группы раньше) */
   var PAT_RANK = {
     squat: 0, hinge: 0, lunge: 0, hpull: 0, vpull: 0, hpush: 0, vpush: 0,
-    quad_iso: 1, ham_iso: 1, glute_iso: 1, chest_iso: 1, lat_iso: 1, traps: 1,
-    delt_iso: 2, rear_delt: 2,
+    quad_iso: 1, ham_iso: 1, glute_iso: 1, chest_iso: 1, lat_iso: 1,
+    delt_iso: 2, rear_delt: 2, traps: 2,
     biceps: 3, triceps: 3, calves: 4, core: 5
   };
   var GROUP_RANK = {
-    quads: 0, ham: 1, glutes: 2, back: 3, traps: 4,
-    chest: 5, shoulders: 6, biceps: 7, triceps: 8, calves: 9, abs: 10
+    quads: 0, ham: 1, glutes: 2, back: 3, chest: 4,
+    shoulders: 5, traps: 6, biceps: 7, triceps: 8, calves: 9, abs: 10
   };
 
   function orderItems(items) {
