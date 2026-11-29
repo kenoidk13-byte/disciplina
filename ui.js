@@ -85,10 +85,12 @@
         return '<button class="chip ' + (on ? 'on' : '') + '" data-act="dayGroup" data-day="' + i + '" data-g="' + bg.k + '">' + bg.t + '</button>';
       }).join('');
       var name = d.groups.length ? DS.customDayName(d.groups) : 'День ' + (i + 1);
+      var issues = DS.validateGroups(d.groups);
+      var warn = issues.length ? '<p class="warn">' + DS.esc(issues.join(' ')) + '</p>' : '';
       return '<div class="bday ' + (d.groups.length ? '' : 'empty') + '">' +
         '<div class="bday-h"><span class="bday-k">' + 'ABCD'[i] + '</span><b>' + DS.esc(name) + '</b>' +
         (d.groups.length ? '' : '<i>выбери группы</i>') + '</div>' +
-        '<div class="chips">' + chips + '</div></div>';
+        '<div class="chips">' + chips + '</div>' + warn + '</div>';
     }).join('');
     return '<div class="sect"><span class="eyebrow">Дни и группы</span>' +
       '<div class="stack-s">' + rows + '</div>' +
@@ -247,7 +249,8 @@
       '<div class="wrap">' +
       (edit ? '' : '<div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i></div>') +
       '<div class="head-block"><h1>Какая цель?</h1><p class="sub">От цели зависит количество подходов, повторов и отдых. Программа рассчитывается минимум на 50 минут.</p></div>' +
-      goalCard('mass') + goalCard('maintain') + goalCard('cut') +
+      goalCard('mass') + goalCard('strength') + goalCard('relief') +
+      goalCard('maintain') + goalCard('cut') +
       '<div class="sect"><span class="eyebrow">Тренировок в неделю</span><div class="seg">' + days + '</div></div>' +
       modeBlock() +
       (S.buildMode === 'custom' ? builderDays() : '') +
@@ -335,6 +338,14 @@
     return '';
   }
 
+  function reviewNote() {
+    if (!DS.needsReview()) return '';
+    return '<div class="note note-col"><div><b>Пора обновить план.</b> Прошло ' +
+      D.RULES.progression.reviewWeeks + ' недель — по методике сайта после этого срока программу меняют, ' +
+      'иначе прогресс встаёт.</div><div class="note-actions">' +
+      '<button class="btn ghost sm" data-act="refreshPlan">Обновить план</button></div></div>';
+  }
+
   function screenProgram() {
     if (!S.onboarded) return '';
     if (!S.program || !S.program.days.length) {
@@ -364,6 +375,7 @@
       ' в неделю · сделано ' + week + ' из ' + days.length + '</p>' +
       '<div class="weekdots">' + dots + '</div></div>' +
       banner +
+      reviewNote() +
       shortNote +
       volumePanel() +
       days.map(dayCard).join('') +
@@ -511,6 +523,12 @@
           '<div class="w">' + DS.kg(b.from) + ' → <span class="acc">' + DS.kg(b.to) + '</span></div></div>';
       }).join('') + '</div></div>'
       : '';
+    var backs = (s.backoffs || []).length
+      ? '<p class="hint">Шаг назад после двух повышений: ' + s.backoffs.map(function (b) {
+        var ex = DS.byId(b.exId);
+        return (ex ? DS.esc(ex.n) : b.exId) + ' ' + DS.kg(b.from) + ' → ' + DS.kg(b.to);
+      }).join('; ') + '.</p>'
+      : '';
 
     return hdr({ title: 'Тренировка' }) +
       '<div class="wrap pb-flat">' +
@@ -521,7 +539,7 @@
       '<div><b>' + (s.volume ? Math.round(s.volume).toLocaleString('ru-RU') : '—') + '</b><span>тоннаж, кг</span></div>' +
       '<div><b>' + s.bumps.length + '</b><span>новых весов</span></div>' +
       '</div>' +
-      bumps +
+      bumps + backs +
       '<div class="actions"><button class="btn" data-act="nav" data-to="program">К программе</button></div>' +
       '</div>';
   }
@@ -924,7 +942,7 @@
   /* ---------------- settings ---------------- */
 
   function screenSettings() {
-    var goals = ['mass', 'maintain', 'cut'].map(function (k) {
+    var goals = ['mass', 'strength', 'relief', 'maintain', 'cut'].map(function (k) {
       return '<button class="' + (S.goal === k ? 'on' : '') + '" data-act="setGoal" data-v="' + k + '">' + D.GOALS[k].t + '</button>';
     }).join('');
     var days = [2, 3, 4].map(function (n) {
@@ -1306,6 +1324,12 @@
         DS.generateProgram();
         render();
         DS.toast('Программа пересобрана');
+        break;
+
+      case 'refreshPlan':
+        DS.generateProgram();
+        render();
+        DS.toast('Новый план на 8 недель собран');
         break;
 
       case 'toggleSet':

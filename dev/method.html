@@ -21,9 +21,29 @@
     S.history = [];
     S.active = null;
 
+    /* ---- правила сайта ---- */
+    var sc = D.RULES.schemes;
+    ck('правила: схемы под цели', sc.mass.base.sets === 4 && sc.strength.base.hi === 6 &&
+      sc.relief.base.lo === 12 && sc.cut.iso.hi === 20,
+      [sc.mass.base.sets, sc.strength.base.hi, sc.relief.base.lo, sc.cut.iso.hi].join('/'));
+    ck('правила: отдых по повторам', DS.restFor(1, 4, true) === 240 &&
+      DS.restFor(5, 7, true) === 150 && DS.restFor(6, 12, true) === 120 &&
+      DS.restFor(10, 15, false) === 90 && DS.restFor(12, 20, false) === 60,
+      [DS.restFor(1, 4, true), DS.restFor(5, 7, true), DS.restFor(6, 12, true),
+       DS.restFor(10, 15, false), DS.restFor(12, 20, false)].join('/'));
+    S.goal = 'strength';
+    var str = DS.scheme(DS.byId('bench'));
+    ck('сила: база 4×2–6', str.sets === 4 && str.lo === 2 && str.hi === 6 && str.rir === 2,
+      JSON.stringify(str));
+    S.goal = 'relief';
+    var rel = DS.scheme(DS.byId('bench'));
+    ck('рельеф: база 3×12–15', rel.sets === 3 && rel.lo === 12 && rel.hi === 15,
+      JSON.stringify(rel));
+    S.goal = 'mass';
+
     var MAIN = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'ham', 'glutes', 'calves', 'abs'];
     var DAYS = [2, 3, 4];
-    var GOALS = ['mass', 'maintain', 'cut'];
+    var GOALS = ['mass', 'strength', 'relief', 'maintain', 'cut'];
     var names = {
       2: ['Ноги и плечи', 'Спина и грудь'],
       3: ['Грудь и спина', 'Ноги и плечи', 'Бицепс и трицепс'],
@@ -149,6 +169,50 @@
       hyperAt ? 'сборка ' + hyperAt : 'нет');
     ck('ротация таза: варианты сменяются', Object.keys(hingeSeen).length >= 3,
       Object.keys(hingeSeen).join(','));
+
+    /* ---- прогрессия волной: два повышения, потом шаг назад ---- */
+    S.history = []; S.active = null; S.goal = 'mass';
+    S.weights = { bench: { w: 40, r: 10, wave: D.RULES.progression.bumpsBeforeBackoff } };
+    S.active = {
+      dayKey: 'A', name: 'Тест', startedAt: Date.now(),
+      entries: [{
+        exId: 'bench', sets: 2, lo: 6, hi: 12, rest: 90, rir: 2,
+        rows: [{ w: 40, r: 12, done: true }, { w: 40, r: 12, done: true }]
+      }]
+    };
+    DS.finishSession();
+    ck('прогрессия: два повышения — шаг назад', S.weights.bench.w < 40 &&
+      S.weights.bench.wave === 0 && UI.summary.backoffs.length === 1,
+      S.weights.bench.w + ' wave=' + S.weights.bench.wave);
+
+    /* ---- пересмотр плана через 8 недель ---- */
+    S.program.reviewAt = Date.now() - 1000;
+    DS.go('program');
+    ck('напоминание о смене плана', !!q('[data-act="refreshPlan"]') &&
+      /Пора обновить план/.test(q('#app').textContent));
+    q('[data-act="refreshPlan"]').click();
+    ck('план обновлён', S.program.reviewAt > Date.now() - 1000 && !DS.needsReview(),
+      new Date(S.program.reviewAt).toLocaleDateString('ru-RU'));
+
+    /* ---- правила сочетания групп ---- */
+    var badGroups = DS.validateGroups(['shoulders', 'chest', 'biceps', 'triceps', 'abs']);
+    var goodGroups = DS.validateGroups(['legs', 'abs']);
+    ck('группы: плечи и грудь не вместе', badGroups.join(' ').indexOf('Плечи') !== -1, badGroups.join(' '));
+    ck('группы: не больше трёх основных', badGroups.length >= 2, badGroups.length);
+    ck('группы: ноги и пресс допустимы', goodGroups.length === 0, goodGroups.join(' '));
+
+    S.buildMode = 'custom';
+    S.customDays = [{ groups: ['shoulders', 'chest'] }, { groups: ['legs'] }, { groups: ['back'] }];
+    DS.go('builder');
+    ck('конструктор показывает предупреждение', !!q('.bday .warn'), qa('.bday .warn').length);
+
+    /* ---- новые цели в интерфейсе ---- */
+    DS.go('goal');
+    ck('онбординг: пять целей', qa('.goal-card').length === 5 &&
+      !!q('[data-act="goal"][data-v="strength"]') && !!q('[data-act="goal"][data-v="relief"]'),
+      qa('.goal-card').length);
+    DS.go('settings');
+    ck('настройки: пять целей', qa('[data-act="setGoal"]').length === 5, qa('[data-act="setGoal"]').length);
   } catch (e) {
     log.push('ERROR ' + (e && e.message || e) + '\n' + (e && e.stack || ''));
   }

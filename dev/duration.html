@@ -20,7 +20,7 @@
     ck('логотип без значка', document.querySelector('.mark-i') === null);
 
     /* все режимы и цели дают день >= 50 минут */
-    ['mass', 'maintain', 'cut'].forEach(function (goal) {
+    ['mass', 'strength', 'relief', 'maintain', 'cut'].forEach(function (goal) {
       [2, 3, 4].forEach(function (n) {
         S.goal = goal; S.daysPerWeek = n;
         ['auto', 'custom'].forEach(function (mode) {

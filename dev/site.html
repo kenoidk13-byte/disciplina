@@ -68,7 +68,7 @@
       var seen = {}, dup = [];
       S.program.days.forEach(function (d) {
         var allowed = scopes[d.name] || [];
-        ck(tag + ' ' + d.name + ': 7–8 упражнений', d.items.length >= 7 && d.items.length <= 8, d.items.length);
+        ck(tag + ' ' + d.name + ': 7–9 упражнений', d.items.length >= 7 && d.items.length <= 9, d.items.length);
         ck(tag + ' ' + d.name + ': 50–90 мин', DS.daySeconds(d.items) >= 50 * 60 && DS.daySeconds(d.items) <= 90 * 60,
           Math.round(DS.daySeconds(d.items) / 60) + ' мин');
 

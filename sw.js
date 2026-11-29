@@ -1,5 +1,5 @@
 /* Disciplina — офлайн-кэш оболочки */
-var CACHE = 'disciplina-v19';
+var CACHE = 'disciplina-v20';
 var FILES = [
   './',
   'index.html',

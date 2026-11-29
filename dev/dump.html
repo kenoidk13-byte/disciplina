@@ -10,8 +10,14 @@
   S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
   S.history = []; S.active = null;
   var out = [];
-  [2, 3, 4].forEach(function (n) {
-    S.daysPerWeek = n; S.goal = 'mass'; S.program = null;
+  var q = new URLSearchParams(location.search);
+  var onlyDays = parseInt(q.get('days'), 10);
+  var daysList = onlyDays ? [onlyDays] : [2, 3, 4];
+  if (q.get('goal')) S.goal = q.get('goal');
+  if (q.get('mode') === 'custom') { S.buildMode = 'custom'; S.customDays = []; DS.ensureCustomDays(); }
+  daysList.forEach(function (n) {
+    S.daysPerWeek = n; S.program = null;
+    if (S.buildMode === 'custom') { S.customDays = []; DS.ensureCustomDays(); }
     DS.generateProgram();
     out.push('===== ' + n + ' дней =====');
     S.program.days.forEach(function (d) {

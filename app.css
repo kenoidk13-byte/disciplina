@@ -44,6 +44,7 @@ b,strong{font-weight:600}
 .pb-flat{padding-bottom:40px}
 .acc{color:var(--acc)}
 .warn{color:var(--dan)}
+.bday .warn{font-size:12px;line-height:1.35;margin-top:8px}
 .hidden{display:none}
 .card.list{padding:4px 16px}
 

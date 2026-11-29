@@ -29,7 +29,7 @@
 
     /* вся программа: группы идут подряд, крупные раньше мелких */
     var bad = [], days = 0;
-    ['mass', 'maintain', 'cut'].forEach(function (goal) {
+    ['mass', 'strength', 'relief', 'maintain', 'cut'].forEach(function (goal) {
       [2, 3, 4].forEach(function (n) {
         S.goal = goal; S.daysPerWeek = n;
         ['auto', 'custom'].forEach(function (mode) {
@@ -99,8 +99,10 @@
     ck('ноги идут подряд: присед → разгибания → спина → грудь',
       mixOrder.join(',') === 'squat,leg_ext,bb_row,db_fly', mixOrder.join(' → '));
 
-    /* сортировка не ломает длительность */
-    S.goal = 'mass'; S.daysPerWeek = 3; S.buildMode = 'auto'; DS.generateProgram();
+    /* сортировка не ломает длительность на полном каталоге */
+    S.selected = D.EXERCISES.map(function (e) { return e.id; });
+    S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+    S.goal = 'mass'; S.daysPerWeek = 3; S.buildMode = 'auto'; S.customDays = []; DS.generateProgram();
     var short = S.program.days.filter(function (d) { return DS.daySeconds(d.items) < DS.MIN_SESSION; });
     ck('дни по-прежнему >= 50 мин', short.length === 0,
       S.program.days.map(function (d) { return Math.round(DS.daySeconds(d.items) / 60); }).join('/'));

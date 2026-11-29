@@ -165,21 +165,60 @@
 
   /* ---------------- program generation ---------------- */
 
-  function scheme(ex) {
-    var g = S.goal;
-    var compound = ['squat', 'hinge', 'lunge', 'hpush', 'vpush', 'hpull', 'vpull'].indexOf(ex.pat) !== -1;
-    /* RIR — сколько повторов оставлять в запасе в последнем подходе.
-       База 1–3, изоляция 0–2 — по Хелмсу/Ниппарду. */
-    var s;
-    if (g === 'mass') s = compound ? { sets: 4, lo: 6, hi: 10, rest: 120, rir: 2 } : { sets: 3, lo: 10, hi: 15, rest: 75, rir: 1 };
-    else if (g === 'cut') s = compound ? { sets: 3, lo: 8, hi: 12, rest: 120, rir: 1 } : { sets: 3, lo: 12, hi: 20, rest: 60, rir: 0 };
-    else s = compound ? { sets: 3, lo: 6, hi: 10, rest: 120, rir: 3 } : { sets: 3, lo: 10, hi: 15, rest: 60, rir: 2 };
+  /* Отдых считаем от повторений, а не от нужной длительности тренировки.
+     1–4 повт. → 3–5 мин, 5–7 → 2–3, 8–12 → 1–2, больше 12 → 1 мин. */
+  function restFor(lo, hi, base) {
+    var mid = Math.floor((lo + hi) / 2);
+    var rows = D.RULES.rest;
+    for (var i = 0; i < rows.length; i++) {
+      if (mid <= rows[i].hi) {
+        /* 8–12 повторов: базовые движения отдыхают 2 минуты,
+           изоляция — минуту с половиной */
+        return mid >= 8 && mid <= 12 && base ? 120 : rows[i].sec;
+      }
+    }
+    return rows[rows.length - 1].sec;
+  }
 
-    if (ex.pat === 'core') s = { sets: 3, lo: 12, hi: 20, rest: 45, rir: 1 };
-    if (ex.pat === 'calves') s = { sets: 4, lo: 10, hi: 15, rest: 60, rir: 1 };
-    if (ex.pat === 'delt_iso' || ex.pat === 'rear_delt') s = { sets: 3, lo: 12, hi: 20, rest: 45, rir: 1 };
-    if (ex.eq === 'bodyweight' && (ex.pat === 'hpush' || ex.pat === 'vpush')) {
-      s = { sets: 3, lo: 8, hi: 15, rest: 60, rir: 1 };
+  function isBase(ex) {
+    var r = PAT_RANK[ex.pat];
+    return r === 0;
+  }
+
+  /* Схема берётся из правил сайта под выбранную цель: масса, сила,
+     рельеф, поддерживающая тренировка. Сушка сохраняет прежнюю схему. */
+  function scheme(ex) {
+    var rules = D.RULES;
+    var sc = rules.schemes[S.goal] || rules.schemes.mass;
+    var base = isBase(ex);
+    var q = base ? sc.base : sc.iso;
+    var s = {
+      sets: q.sets, lo: q.lo, hi: q.hi,
+      rest: q.rest === undefined ? restFor(q.lo, q.hi, base) : q.rest,
+      rir: base ? sc.rir[0] : sc.rir[1]
+    };
+
+    var kind = null;
+    if (ex.pat === 'core') kind = 'core';
+    else if (ex.pat === 'calves') kind = 'calves';
+    else if (ex.pat === 'delt_iso' || ex.pat === 'rear_delt') kind = 'delts';
+    else if (ex.eq === 'bodyweight' && (ex.pat === 'hpush' || ex.pat === 'vpush')) kind = 'bwPush';
+
+    if (kind && S.goal === 'cut') {
+      var fixed = rules.cutSpecial[kind];
+      return { sets: fixed.sets, lo: fixed.lo, hi: fixed.hi, rest: fixed.rest, rir: fixed.rir };
+    }
+    if (kind) {
+      var sp = rules.special[kind];
+      /* икры — тоже «база» по числу подходов: 4 подхода дешевле,
+         чем шесть мелких; пресс оставляем по схеме изоляции */
+      var useBase = kind === 'bwPush' || kind === 'calves';
+      var part = useBase ? sc.base : sc.iso;
+      return {
+        sets: part.sets, lo: sp.lo, hi: sp.hi,
+        rest: part.rest === undefined ? restFor(sp.lo, sp.hi) : part.rest,
+        rir: useBase ? sc.rir[0] : sc.rir[1]
+      };
     }
     return s;
   }
@@ -273,8 +312,10 @@
   var VOL_TARGET = {
     chest: [10, 20], back: [10, 20], shoulders: [9, 18],
     biceps: [8, 16], triceps: [8, 16],
-    quads: [10, 20], ham: [6, 14], glutes: [8, 16],
-    calves: [5, 14], abs: [6, 12], traps: [4, 10]
+    quads: [10, 20], ham: [5, 14], glutes: [8, 16],
+    /* бицепс бедра и икры получают косвенную нагрузку в базовых днях,
+       поэтому их нижняя граница ниже, чем у крупных мышц */
+    calves: [4, 14], abs: [5, 12], traps: [4, 10]
   };
 
   var PAT_AFF = {
@@ -327,10 +368,15 @@
     Object.keys(a).forEach(function (m) { vol[m] = (vol[m] || 0) + sets * a[m]; });
   }
 
-  function overHigh(ex, vol) {
+  /* Проверяем не один подход, а всё упражнение целиком: иначе последнее
+     упражнение дня перескакивает недельный потолок на 3–4 подхода сразу. */
+  function overHigh(ex, vol, sets) {
     var a = muscleAffinity(ex);
+    var n = sets || 1;
     return Object.keys(a).some(function (m) {
-      return (vol[m] || 0) + a[m] > volTarget(m)[1] + 2.01;
+      /* пресс в каждом дне — уже много; сверху не добираем вообще */
+      var tol = m === 'abs' ? 0 : 2;
+      return (vol[m] || 0) + n * a[m] > volTarget(m)[1] + tol + 0.01;
     });
   }
 
@@ -381,27 +427,35 @@
     return !scope || scope.indexOf(primaryMuscle(ex)) !== -1;
   }
 
+  /* Верхняя граница подходов в упражнении — из схемы цели:
+     база и изоляция имеют разные потолки (сайт: 3–5 и 2–4 подхода). */
+  function itemCap(it) {
+    var ex = byId(it.exId);
+    if (!ex) return 4;
+    var sc = D.RULES.schemes[S.goal] || D.RULES.schemes.mass;
+    return (isBase(ex) ? sc.base : sc.iso).cap;
+  }
+
+  /* Длительность набирается количеством подходов в рамках схемы.
+     Отдых не удлиняется: он жёстко привязан к повторениям. */
   function fitDay(items, ctx) {
     if (!items.length) return items;
-    var setCap = S.goal === 'cut' ? 4 : 5;
-    var restCap = S.goal === 'mass' ? 210 : S.goal === 'maintain' ? 150 : 120;
 
-    function addSets(checkVolume) {
+    /* limit — сколько сверх верхней границы объёма ещё можно добавить */
+    function addSets(limit) {
       var guard = 0;
       while (daySeconds(items) < MIN_SESSION && guard++ < 400) {
         var grown = false;
         for (var i = 0; i < items.length; i++) {
-          if (items[i].sets >= setCap) continue;
+          if (items[i].sets >= itemCap(items[i])) continue;
           var ex = byId(items[i].exId);
           if (!ex) continue;
           var a = muscleAffinity(ex);
-          if (checkVolume) {
-            var over = Object.keys(a).some(function (m) {
-              var t = volTarget(m);
-              return (ctx.vol[m] || 0) + a[m] > t[1] + 0.01;
-            });
-            if (over) continue;
-          }
+          var over = Object.keys(a).some(function (m) {
+            var tol = m === 'abs' ? 0 : limit;
+            return (ctx.vol[m] || 0) + a[m] > volTarget(m)[1] + tol + 0.01;
+          });
+          if (over) continue;
           items[i].sets++;
           if (ctx && ctx.vol) {
             Object.keys(a).forEach(function (m) { ctx.vol[m] = (ctx.vol[m] || 0) + a[m]; });
@@ -413,23 +467,52 @@
       }
     }
 
-    /* 1. отдых — добираем 50 минут, не раздувая объём */
-    var guard = 0;
-    while (daySeconds(items) < MIN_SESSION && guard++ < 200) {
-      var rested = false;
-      for (var j = 0; j < items.length; j++) {
-        if (items[j].rest < restCap) {
-          items[j].rest += 15;
-          rested = true;
-          if (daySeconds(items) >= MIN_SESSION) break;
+    /* Сушку оставляем как есть: сначала отдых до 120 с, затем подходы.
+       В остальных целях отдых фиксирован по повторам, а 50 минут
+       набираются подходами в рамках недельного объёма. */
+    if (S.goal === 'cut') {
+      var restCap = 120, rg = 0;
+      while (daySeconds(items) < MIN_SESSION && rg++ < 200) {
+        var rested = false;
+        for (var j = 0; j < items.length; j++) {
+          if (items[j].rest < restCap) {
+            items[j].rest += 15;
+            rested = true;
+            if (daySeconds(items) >= MIN_SESSION) break;
+          }
         }
+        if (!rested) break;
       }
-      if (!rested) break;
+      addSets(Infinity);
+      return items;
     }
 
-    /* 2. скудный набор: если отдыха не хватило — добавляем подходы */
-    addSets(false);
+    addSets(0);
+    addSets(2);
     return items;
+  }
+
+  /* Если после схемы день короче 50 минут, добираем упражнением из групп
+     этого же дня. Сначала берём то, чего ещё не было в неделе; повтор
+     допустим только когда других вариантов нет. Поток заново подгоняем
+     по подходам — так длительность не растёт за счёт лишнего отдыха. */
+  function topUpForDuration(items, dayIds, dayPrimary, ctx, scope, cap) {
+    var fitted = fitDay(items, ctx);
+    var guard = 0;
+    while (daySeconds(fitted) < MIN_SESSION && fitted.length < MAX_EX && guard++ < 8) {
+      var poolHere = ctx.pool.filter(function (e) {
+        var q = scheme(e);
+        return !dayIds[e.id] && inScope(e, scope) && !overHigh(e, ctx.vol, q.sets);
+      });
+      if (!poolHere.length) break;
+      var cands = fresh(poolHere, ctx);
+      if (!cands.length) cands = poolHere;
+      var pick = bestByScore(cands, ctx, dayPrimary, dayIds, cap);
+      if (!pick) break;
+      takeScored(fitted, dayIds, dayPrimary, ctx, pick);
+      fitted = fitDay(fitted, ctx);
+    }
+    return fitted;
   }
 
   /* после сборки всех дней добираем подходы мышцам, которые не дошли
@@ -449,7 +532,6 @@
   function balanceVolume(days) {
     if (!days || !days.length) return;
     var vol = volumeOfDays(days);
-    var setCap = S.goal === 'cut' ? 4 : 5;
     var maxSec = 75 * 60;
     var guard = 0;
 
@@ -464,7 +546,7 @@
           var sec = daySeconds(d.items);
           d.items.forEach(function (it) {
             var ex = byId(it.exId);
-            if (!ex || primaryMuscle(ex) !== m || it.sets >= setCap) return;
+            if (!ex || primaryMuscle(ex) !== m || it.sets >= itemCap(it)) return;
             if (sec + it.rest + SET_OVERHEAD > maxSec) return;
             var a = muscleAffinity(ex);
             if (overHigh(ex, vol)) return;
@@ -537,7 +619,7 @@
      в конец, неиспользованные — в начало. */
   function lruPick(cands, ctx) {
     if (!cands.length) return null;
-    var safe = cands.filter(function (e) { return !overHigh(e, ctx.vol); });
+    var safe = cands.filter(function (e) { return !overHigh(e, ctx.vol, scheme(e).sets); });
     if (safe.length) cands = safe;
     var best = null, bestKey = null;
     cands.forEach(function (e) {
@@ -576,6 +658,7 @@
       if (dayIds[e.id]) return false;
       var pm = primaryMuscle(e);
       if (!relaxCap && (dayPrimary[pm] || 0) >= groupCap(pm, cap)) return false;
+      if (overHigh(e, ctx.vol, scheme(e).sets)) return false;
       return true;
     });
   }
@@ -651,17 +734,47 @@
       takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds, cap));
     }
 
-    return orderItems(fitDay(items, ctx));
+    /* Отстающую мышцу добираем упражнением, а не бесконечными подходами.
+       Смотрим только группы этого дня и не выходим за девять упражнений. */
+    var topGuard = 0;
+    while (items.length < 9 && topGuard++ < 12) {
+      var ranked = D.GORDER.filter(function (m) { return !scope || scope.indexOf(m) !== -1; });
+      ranked.sort(function (a, b) {
+        return (volTarget(b)[0] - (ctx.vol[b] || 0)) - (volTarget(a)[0] - (ctx.vol[a] || 0));
+      });
+      var did = false;
+      for (var ri = 0; ri < ranked.length; ri++) {
+        var m = ranked[ri];
+        if ((ctx.vol[m] || 0) >= volTarget(m)[0]) continue;
+        if ((dayPrimary[m] || 0) >= groupCap(m, cap)) continue;
+        var extraWeak = ctx.pool.filter(function (e) {
+          return !dayIds[e.id] && inScope(e, scope) && primaryMuscle(e) === m &&
+            !overHigh(e, ctx.vol, scheme(e).sets);
+        });
+        if (!extraWeak.length) continue;
+        var pickWeak = bestByScore(extraWeak, ctx, dayPrimary, dayIds, cap);
+        if (!pickWeak) continue;
+        takeScored(items, dayIds, dayPrimary, ctx, pickWeak);
+        did = true;
+        break;
+      }
+      if (!did) break;
+    }
+
+    return orderItems(topUpForDuration(items, dayIds, dayPrimary, ctx, scope, cap));
   }
 
   /* ---------------- конструктор дней по группам ---------------- */
 
   var CUSTOM_ORDER = ['legs', 'back', 'chest', 'shoulders', 'biceps', 'triceps', 'abs'];
   var CUSTOM_CAP = { legs: 3, back: 3, chest: 2, shoulders: 2, biceps: 2, triceps: 2, abs: 2 };
+  /* Значения конструктора тоже подчиняются правилам сайта:
+     не больше трёх групп в дне и никогда «плечи + грудь». */
   var DEFAULT_SPLITS = {
-    2: [['legs', 'abs'], ['chest', 'back', 'shoulders', 'biceps', 'triceps']],
-    3: [['legs', 'abs'], ['chest', 'back'], ['shoulders', 'biceps', 'triceps']],
-    4: [['legs'], ['chest', 'shoulders', 'triceps'], ['back', 'biceps'], ['legs', 'abs']]
+    2: [['legs', 'shoulders', 'triceps', 'abs'], ['back', 'chest', 'biceps', 'abs']],
+    3: [['legs', 'abs'], ['back', 'chest', 'abs'], ['shoulders', 'biceps', 'triceps', 'abs']],
+    /* 4 дня: «низ спины → плечи» — как в таблице сплитов сайта */
+    4: [['legs', 'abs'], ['back', 'biceps', 'abs'], ['chest', 'triceps', 'abs'], ['shoulders', 'back', 'abs']]
   };
 
   /* «Руки» из старых сохранений раскладываются на бицепс и трицепс */
@@ -706,6 +819,25 @@
     return groups.map(groupTitle).join(' · ');
   }
 
+  /* Проверка кастомного дня по правилам сайта: не больше трёх групп,
+     плечи никогда не соединяются с грудью, пресс — где угодно. */
+  function validateGroups(groups) {
+    var g = migrateGroups(groups);
+    var r = D.RULES.splitRules;
+    var issues = [];
+    r.forbidden.forEach(function (pair) {
+      if (g.indexOf(pair[0]) !== -1 && g.indexOf(pair[1]) !== -1) {
+        issues.push(groupTitle(pair[0]) + ' и ' + groupTitle(pair[1]) +
+          ' в одном дне: при усталости одна группа мешает другой.');
+      }
+    });
+    var main = g.filter(function (k) { return r.absAnywhere.indexOf(k) === -1; });
+    if (main.length > r.maxGroups) {
+      issues.push('Не больше ' + r.maxGroups + ' мышечных групп в дне (пресс не считается).');
+    }
+    return issues;
+  }
+
   function normalizeCustomDays(fillDefaults) {
     var n = clamp(S.daysPerWeek, 2, 4);
     var prev = Array.isArray(S.customDays) ? S.customDays : [];
@@ -738,7 +870,7 @@
     order.forEach(function (g) { counts[g] = 0; });
     while (seq.length < 7 && guard < 60) {
       var g = order[seq.length % order.length];
-      if (counts[g] < (CUSTOM_CAP[g] || 2)) { counts[g]++; seq.push(g); }
+      if (counts[g] < groupCap(g, CUSTOM_CAP[g] || 2)) { counts[g]++; seq.push(g); }
       guard++;
     }
 
@@ -765,7 +897,8 @@
     while (items.length < 8) {
       var extra = fresh(ctx.pool.filter(function (e) {
         return !dayIds[e.id] && mine.indexOf(e.g) !== -1 &&
-          (dayPrimary[primaryMuscle(e)] || 0) < groupCap(primaryMuscle(e), cap) && !overHigh(e, ctx.vol);
+          (dayPrimary[primaryMuscle(e)] || 0) < groupCap(primaryMuscle(e), cap) &&
+          !overHigh(e, ctx.vol, scheme(e).sets);
       }), ctx);
       if (!extra.length) break;
       var best = bestByScore(extra, ctx, dayPrimary, dayIds, cap);
@@ -782,7 +915,7 @@
       takeScored(items, dayIds, dayPrimary, ctx, bestByScore(any, ctx, dayPrimary, dayIds, cap));
     }
 
-    return orderItems(fitDay(items, ctx));
+    return orderItems(topUpForDuration(items, dayIds, dayPrimary, ctx, mine, cap));
   }
 
   function templateSpec(tpl, key) {
@@ -824,7 +957,9 @@
         if (days.length) {
           days.sort(function (a, b) { return a.key < b.key ? -1 : 1; });
           balanceVolume(days);
-          S.program = { createdAt: Date.now(), mode: 'custom', days: days };
+          S.program = {
+            createdAt: Date.now(), mode: 'custom', days: days, reviewAt: reviewAt()
+          };
           save();
           return;
         }
@@ -840,7 +975,7 @@
       if (items.length) days.push({ key: spec.key, name: spec.name, items: items });
     });
     balanceVolume(days);
-    S.program = { createdAt: Date.now(), mode: 'auto', days: days };
+    S.program = { createdAt: Date.now(), mode: 'auto', days: days, reviewAt: reviewAt() };
     save();
   }
 
@@ -887,6 +1022,19 @@
   /* ---------------- разгрузка ----------------
      После ~6 недель объём срезается на 40% на неделю: это снижает
      накопленную усталость, не теряя мышцы (RP / Helms deload). */
+
+  /* План рассчитан примерно на 2 месяца: после этого упражнения и
+     акценты стоит обновить, даже если веса ещё растут. */
+  function reviewAt() {
+    return Date.now() + D.RULES.progression.reviewWeeks * 7 * 86400000;
+  }
+
+  function needsReview() {
+    if (!S.program) return false;
+    var at = S.program.reviewAt ||
+      (S.program.createdAt + D.RULES.progression.reviewWeeks * 7 * 86400000);
+    return Date.now() >= at;
+  }
 
   var DELOAD_AFTER = 42 * 86400000;
 
@@ -1040,7 +1188,7 @@
       S.active = null; save(); go('program'); return;
     }
 
-    var bumps = [], volume = 0, entries = [];
+    var bumps = [], backoffs = [], volume = 0, entries = [];
     a.entries.forEach(function (e) {
       var doneRows = e.rows.filter(function (r) { return r.done; });
       if (!doneRows.length) return;
@@ -1050,13 +1198,27 @@
       var minR = Math.min.apply(null, doneRows.map(function (r) { return r.r; }));
       doneRows.forEach(function (r) { volume += (r.w || 0) * (r.r || 0); });
 
+      /* Прогрессия волной: два повышения, затем небольшой шаг назад.
+         Так вес не растёт бесконечно линейно — по методике сайта после
+         максимума нужна волна снижения, и только потом новый максимум. */
+      var prevW = S.weights[e.exId] || {};
+      var wave = prevW.wave || 0;
       var newW = maxW;
       var step = ex ? stepFor(ex) : 0;
       if (maxW > 0 && doneRows.length >= e.sets && minR >= e.hi && step > 0) {
-        newW = roundW(maxW + step);
-        bumps.push({ exId: e.exId, from: maxW, to: newW });
+        if (wave >= D.RULES.progression.bumpsBeforeBackoff) {
+          newW = Math.max(0, roundW(maxW - step));
+          wave = 0;
+          backoffs.push({ exId: e.exId, from: maxW, to: newW });
+        } else {
+          newW = roundW(maxW + step);
+          wave++;
+          bumps.push({ exId: e.exId, from: maxW, to: newW });
+        }
+      } else if (maxW === 0) {
+        wave = 0;
       }
-      S.weights[e.exId] = { w: newW || 0, r: maxR };
+      S.weights[e.exId] = { w: newW || 0, r: maxR, wave: wave };
 
       entries.push({
         exId: e.exId,
@@ -1078,7 +1240,10 @@
 
     S.active = null;
     save();
-    UI.summary = { duration: dur, volume: Math.round(volume), sets: doneAll.length, bumps: bumps, name: a.name };
+    UI.summary = {
+      duration: dur, volume: Math.round(volume), sets: doneAll.length,
+      bumps: bumps, backoffs: backoffs, name: a.name
+    };
     if (navigator.vibrate) { try { navigator.vibrate([18, 45, 22]); } catch (e) {} }
     go('finish');
   }
@@ -1164,13 +1329,15 @@
     save: save, go: go, toast: toast, render: render, esc: esc, num: num, clamp: clamp,
     kg: kg, mmss: mmss, mins: mins, plural: plural, dateShort: dateShort, dateLong: dateLong,
     byId: byId, pool: pool, isAvailable: isAvailable, scheme: scheme, itemFrom: itemFrom,
+    restFor: restFor, isBase: isBase, itemCap: itemCap,
     orderItems: orderItems, groupRank: groupRank, PAT_RANK: PAT_RANK,
     generateProgram: generateProgram, regenerateDay: regenerateDay, pruneProgram: pruneProgram,
     weekVolume: weekVolume, weekFrequency: weekFrequency, volTarget: volTarget,
     VOL_TARGET: VOL_TARGET, muscleAffinity: muscleAffinity,
     needsDeload: needsDeload, deloadState: deloadState, startDeload: startDeload, endDeload: endDeload,
     customDaysPlan: customDaysPlan, ensureCustomDays: ensureCustomDays,
-    customDayName: customDayName, groupTitle: groupTitle,
+    customDayName: customDayName, groupTitle: groupTitle, validateGroups: validateGroups,
+    needsReview: needsReview, reviewAt: reviewAt,
     stepFor: stepFor, lastEntry: lastEntry, weightFor: weightFor, exerciseSeries: exerciseSeries,
     weekCount: weekCount, doneKeysThisWeek: doneKeysThisWeek, nextDay: nextDay,
     daySeconds: daySeconds, MIN_SESSION: MIN_SESSION,
