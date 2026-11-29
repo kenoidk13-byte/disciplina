@@ -678,6 +678,18 @@ var D = (function () {
     cut: { t: 'Сушка', short: 'Сушка', d: 'Больше повторов, короткий отдых, меньше объёма.' }
   };
 
+  /* Видимая версия в шапке. Каждая правка поднимает её на 0.01:
+     v.1 → v.1.01 → … → v.1.10 → v.2 → v.2.01 и так далее. */
+  var VERSION = 'v.1.01';
+
+  function nextVersion(v) {
+    var m = /^v\.(\d+)(?:\.(\d+))?$/.exec(v || '');
+    if (!m) return VERSION;
+    var major = parseInt(m[1], 10), patch = parseInt(m[2] || '0', 10);
+    if (patch >= 10) return 'v.' + (major + 1);
+    return 'v.' + major + '.' + ('0' + (patch + 1)).slice(-2);
+  }
+
   var STEP = { barbell: 2.5, smith: 2.5, dumbbell: 2, machine: 5, cable: 2.5, kettlebell: 4, bodyweight: 0, bands: 0 };
 
   var DEFAULT_W = {
@@ -690,6 +702,7 @@ var D = (function () {
     EXERCISES: EXERCISES, BY_ID: BY_ID, DAY_TEMPLATES: DAY_TEMPLATES,
     SPLITS: SPLITS,
     BUILD_GROUPS: BUILD_GROUPS, GROUP_PATS: GROUP_PATS,
+    VERSION: VERSION, nextVersion: nextVersion,
     GOALS: GOALS, RULES: RULES, STEP: STEP, DEFAULT_W: DEFAULT_W
   };
 })();

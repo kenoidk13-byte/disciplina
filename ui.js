@@ -44,7 +44,7 @@
     return '<header class="hdr"><div class="pad hdr-in">' +
       (opts.back ? '<button class="back" data-act="back">' + IC.back + '<span>' + DS.esc(opts.back) + '</span></button>' : '') +
       (opts.mark ? '<div class="mark"><span class="mark-t">disciplina</span></div>' : '') +
-      (opts.mark ? '<span class="ver">alpha v.1</span>' : '') +
+      (opts.mark ? '<span class="ver">alpha ' + D.VERSION + '</span>' : '') +
       (opts.title ? '<div class="hdr-t">' + DS.esc(opts.title) + '</div>' : '') +
       (opts.right || '') +
       '</div></header>';
@@ -979,7 +979,7 @@
 
       '<div class="sect"><button class="btn dan" data-act="reset">Сбросить всё</button></div>' +
 
-      '<div class="sect"><p class="sub center">Disciplina · версия 0.1<br>Данные не покидают устройство</p></div>' +
+      '<div class="sect"><p class="sub center">Disciplina · версия ' + D.VERSION + '<br>Данные не покидают устройство</p></div>' +
       '<input type="file" id="impfile" accept="application/json,.json" class="hidden">' +
       '</div>';
   }

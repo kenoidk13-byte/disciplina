@@ -41,6 +41,15 @@
       JSON.stringify(rel));
     S.goal = 'mass';
 
+    /* ---- видимая версия: каждая правка +0.01, после 10 — новая целая ---- */
+    ck('версия: правило инкремента', D.nextVersion('v.1') === 'v.1.01' &&
+      D.nextVersion('v.1.09') === 'v.1.10' && D.nextVersion('v.1.10') === 'v.2',
+      [D.nextVersion('v.1'), D.nextVersion('v.1.09'), D.nextVersion('v.1.10')].join(' → '));
+    DS.go('program');
+    var ver = document.querySelector('.ver');
+    ck('версия в шапке', !!ver && ver.textContent === 'alpha ' + D.VERSION,
+      ver ? ver.textContent : 'нет');
+
     var MAIN = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'ham', 'glutes', 'calves', 'abs'];
     var DAYS = [2, 3, 4];
     var GOALS = ['mass', 'strength', 'relief', 'maintain', 'cut'];
@@ -213,6 +222,7 @@
       qa('.goal-card').length);
     DS.go('settings');
     ck('настройки: пять целей', qa('[data-act="setGoal"]').length === 5, qa('[data-act="setGoal"]').length);
+    ck('настройки: версия в футере', q('#app').textContent.indexOf('версия ' + D.VERSION) !== -1);
   } catch (e) {
     log.push('ERROR ' + (e && e.message || e) + '\n' + (e && e.stack || ''));
   }
