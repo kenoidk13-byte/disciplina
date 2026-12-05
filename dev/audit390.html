@@ -62,6 +62,12 @@ fr.onload = function () {
   DS.go('detail'); check('detail');
   d.querySelector('.ex-head[data-act="exOpen"]').click(); check('exercise'); tapAudit('exercise');
 
+  /* сушка: кардио-подсказка и длинные подписи не должны ломать вёрстку */
+  DS.S.goal = 'cut'; DS.S.daysPerWeek = 3; DS.S.program = null; DS.generateProgram();
+  DS.go('program'); check('program-cut'); tapAudit('program-cut');
+  UI.dayKey = 'A'; DS.go('day'); check('day-cut');
+  DS.go('program'); d.querySelector('[data-act="start"]').click(); check('session-cut');
+
   var fails = log.filter(function (l) { return l.indexOf('OVERFLOW') === 0 || l.indexOf('SMALL') === 0; }).length;
   document.title = fails ? 'FAIL' : 'PASS';
   document.getElementById('out').textContent = 'RESULT ' + document.title + ' (' + W + 'px)\n' + log.join('\n');

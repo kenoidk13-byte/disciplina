@@ -39,6 +39,18 @@
     var rel = DS.scheme(DS.byId('bench'));
     ck('рельеф: база 3×12–15', rel.sets === 3 && rel.lo === 12 && rel.hi === 15,
       JSON.stringify(rel));
+    S.goal = 'cut';
+    var cutB = DS.scheme(DS.byId('bench'));
+    var cutI = DS.scheme(DS.byId('bb_curl'));
+    ck('сушка: база 3×12–15, отдых 150', cutB.sets === 3 && cutB.lo === 12 && cutB.hi === 15 && cutB.rest === 150,
+      JSON.stringify(cutB));
+    ck('сушка: изоляция 3×12–20, отдых 90', cutI.sets === 3 && cutI.lo === 12 && cutI.hi === 20 && cutI.rest === 90,
+      JSON.stringify(cutI));
+    S.goal = 'relief';
+    var rt = DS.volTarget('chest').join('/');
+    S.goal = 'cut';
+    var ct = DS.volTarget('chest').join('/');
+    ck('сушка: объём не срезан', rt === ct, 'рельеф ' + rt + ', сушка ' + ct);
     S.goal = 'mass';
 
     /* ---- видимая версия: каждая правка +0.01, после 10 — новая целая ---- */
@@ -107,10 +119,24 @@
           });
         });
         ck(tag + ': RIR задан 0–3', badRir.length === 0, badRir.join(','));
+        if (goal === 'cut') {
+          var badRest = [];
+          S.program.days.forEach(function (d) {
+            d.items.forEach(function (it) {
+              if (it.rest < 90 || it.rest > 150) badRest.push(it.exId + ':' + it.rest);
+            });
+          });
+          ck(tag + ': отдых 90–150 с, без добора', badRest.length === 0, badRest.join(',') || '90–150');
+        }
       });
     });
 
     /* ---- разгрузка ---- */
+    S.goal = 'cut'; S.daysPerWeek = 3; S.program = null;
+    DS.generateProgram();
+    DS.go('program');
+    ck('сушка: кардио-подсказка на экране', /ходьбы/.test(document.getElementById('app').textContent),
+      (q('.note') || {}).textContent);
     S.goal = 'mass'; S.daysPerWeek = 3; S.program = null;
     DS.generateProgram();
     var before = S.program.days.map(function (d) {

@@ -346,6 +346,11 @@
       '<button class="btn ghost sm" data-act="refreshPlan">Обновить план</button></div></div>';
   }
 
+  function cutNote() {
+    if (S.goal !== 'cut') return '';
+    return '<div class="note"><div><b>Сушка.</b> ' + DS.esc(D.RULES.cutCardio) + '</div></div>';
+  }
+
   function screenProgram() {
     if (!S.onboarded) return '';
     if (!S.program || !S.program.days.length) {
@@ -376,6 +381,7 @@
       '<div class="weekdots">' + dots + '</div></div>' +
       banner +
       reviewNote() +
+      cutNote() +
       shortNote +
       volumePanel() +
       days.map(dayCard).join('') +
@@ -494,6 +500,7 @@
       '</header>' +
       '<div class="wrap pb-session">' +
       a.entries.map(exBlock).join('') +
+      (S.goal === 'cut' ? '<p class="hint">' + DS.esc(D.RULES.cutCardio) + '</p>' : '') +
       '<div class="actions"><button class="btn" data-act="finishSession">Завершить тренировку</button></div>' +
       '</div>' + restBar();
   }
