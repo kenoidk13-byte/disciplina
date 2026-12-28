@@ -1110,8 +1110,10 @@
         Object.keys(S).forEach(function (k) { delete S[k]; });
         Object.assign(S, data);
         S.onboarded = !!S.onboarded;
+        if (!Array.isArray(S.selected)) S.selected = [];
         if (!Array.isArray(S.history)) S.history = [];
         if (!S.weights) S.weights = {};
+        DS.migrateCatalogState(S);
         DS.save();
         UI.route = { name: S.onboarded ? 'program' : 'onboarding', step: 1 };
         render();

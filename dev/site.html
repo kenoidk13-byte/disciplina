@@ -8,6 +8,13 @@
 (function () {
   var log = [];
   function ck(n, c, x) { log.push((c ? 'OK   ' : 'FAIL ') + n + (x !== undefined ? ' :: ' + x : '')); }
+
+  function finish() {
+    var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0 || l.indexOf('ERROR') === 0; }).length;
+    document.title = fails ? 'FAIL ' + fails : 'PASS';
+    document.getElementById('out').textContent = 'RESULT ' + document.title + '\n\n' + log.join('\n');
+  }
+
   try {
     var DS = window.DS, D = window.D, S = DS.S;
     S.selected = D.EXERCISES.map(function (e) { return e.id; });
@@ -15,10 +22,10 @@
     S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
     S.history = []; S.active = null; S.goal = 'mass';
 
-    /* база упражнений tvoytrener.com */
-    ck('каталог > 370', D.EXERCISES.length > 370, D.EXERCISES.length);
+    /* база упражнений после чистки дублей (374 → 160 + 187 алиасов + 27 удалённых) */
+    ck('каталог = 160', D.EXERCISES.length === 160, D.EXERCISES.length);
     var imported = D.EXERCISES.filter(function (e) { return e.id.indexOf('tt_') === 0; });
-    ck('названия сайта без специфических', imported.length === 261, imported.length);
+    ck('оставшиеся id сайта = 50', imported.length === 50, imported.length);
     var specific = ['tt_facebuilding_centr_lico', 'tt_rastiagka', 'tt_tatl_rivok', 'tt_giri_rivok',
       'tt_burpee', 'tt_planka', 'tt_prisedania'];
     var left = specific.filter(function (id) { return !!DS.byId(id); });
@@ -31,6 +38,40 @@
     ck('ГАКК в каталоге', /ГАКК/.test(DS.byId('gakk').n), DS.byId('gakk').n);
     ck('гиперэкстензия в каталоге', /Гиперэкстензия/.test(DS.byId('hyperext').n), DS.byId('hyperext').n);
     ck('штанга обратным хватом на бицепс', /обратным хватом/.test(DS.byId('bb_curl_rev').n), DS.byId('bb_curl_rev').n);
+
+    var PRIMARY = { squat: 'quads', lunge: 'quads', hpush: 'chest', vpush: 'shoulders',
+      hpull: 'back', vpull: 'back', core: 'abs' };
+    function muscle(ex) {
+      if (ex.pat === 'core') return 'abs';
+      if (ex.pat === 'hinge') return ex.g === 'glutes' ? 'glutes' : 'ham';
+      return PRIMARY[ex.pat] || ex.g;
+    }
+
+    /* гигиена каталога: уникальность, валидные теги, алиасы без цепочек */
+    var ids = {}, names = {}, dupId = [], dupName = [], badTag = [], badG = [];
+    D.EXERCISES.forEach(function (e) {
+      if (ids[e.id]) dupId.push(e.id);
+      ids[e.id] = true;
+      var nn = e.n.toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
+      if (names[nn]) dupName.push(e.n + ' / ' + names[nn]);
+      names[nn] = e.n;
+      if (!D.GROUP[e.g] || !D.EQUIP[e.eq] || DS.PAT_RANK[e.pat] === undefined ||
+          [1, 2, 3].indexOf(e.lvl) === -1) badTag.push(e.id);
+      if (e.g !== muscle(e)) badG.push(e.id + ':' + e.g + '!=' + muscle(e));
+    });
+    ck('без дублей id', dupId.length === 0, dupId.join(',') || 'уникальны');
+    ck('без дублей названий', dupName.length === 0, dupName.join(',') || 'уникальны');
+    ck('валидные группы/паттерны/инвентарь/уровень', badTag.length === 0, badTag.join(',') || 'все валидны');
+    ck('g совпадает с основной мышцей паттерна', badG.length === 0, badG.join(',') || 'совпадает');
+
+    var aliasKeys = Object.keys(D.ALIAS || {}), badAlias = [];
+    ck('алиасов = 187', aliasKeys.length === 187, aliasKeys.length);
+    aliasKeys.forEach(function (k) {
+      var v = D.ALIAS[k];
+      if (D.BY_ID[k] || !D.BY_ID[v] || D.ALIAS[v] || DS.byId(k) !== DS.byId(v)) badAlias.push(k);
+    });
+    ck('алиасы ведут на живые id в RAW без цепочек', badAlias.length === 0, badAlias.join(',') || aliasKeys.length + ' шт.');
+    ck('сумма 160 + 187 + 27 = 374', D.EXERCISES.length + aliasKeys.length + 27 === 374);
 
     var names = {
       2: ['Ноги и плечи', 'Спина и грудь'],
@@ -50,13 +91,6 @@
     };
     var RANK = { quads: 0, ham: 0, glutes: 0, back: 1, chest: 2, shoulders: 3,
       traps: 4, biceps: 5, triceps: 6, calves: 7, abs: 8 };
-    var PRIMARY = { squat: 'quads', lunge: 'quads', hpush: 'chest', vpush: 'shoulders',
-      hpull: 'back', vpull: 'back', core: 'abs' };
-    function muscle(ex) {
-      if (ex.pat === 'core') return 'abs';
-      if (ex.pat === 'hinge') return ex.g === 'glutes' ? 'glutes' : 'ham';
-      return PRIMARY[ex.pat] || ex.g;
-    }
 
     [2, 3, 4].forEach(function (n) {
       S.daysPerWeek = n; S.program = null;
@@ -98,8 +132,124 @@
   } catch (e) {
     log.push('ERROR ' + (e && e.message || e) + '\n' + (e && e.stack || ''));
   }
-  var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0 || l.indexOf('ERROR') === 0; }).length;
-  document.title = fails ? 'FAIL ' + fails : 'PASS';
-  document.getElementById('out').textContent = 'RESULT ' + document.title + '\n\n' + log.join('\n');
+
+  /* сквозная проверка: старый localStorage с дублями и удалёнными id открывается в приложении */
+  var KEY = 'disciplina.v1';
+  var savedLS = localStorage.getItem(KEY);
+  var restored = false;
+  function restoreLS() {
+    if (restored) return;
+    restored = true;
+    try {
+      if (savedLS === null) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, savedLS);
+    } catch (e) {}
+  }
+
+  try {
+    var seed = {
+      v: 1, onboarded: true, goal: 'mass', daysPerWeek: 3, buildMode: 'auto',
+      equipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'],
+      selected: ['bench', 'tt_jim_leja', 'knee_raise', 'tt_privedenie_bedra', 'hyperext'],
+      weights: {
+        tt_jim_leja: { w: 77.5, r: 8 },
+        bench: { w: 60, r: 8 },
+        knee_raise: { w: 0, r: 12 },
+        tt_privedenie_bedra: { w: 30, r: 12 }
+      },
+      program: {
+        name: 'Тест', days: [{
+          key: 'A', name: 'Грудь и спина', groups: ['chest'],
+          items: [
+            { exId: 'bench', sets: 4, reps: '8', rest: 120 },
+            { exId: 'tt_jim_leja', sets: 3, reps: '10', rest: 90 },
+            { exId: 'tt_privedenie_bedra', sets: 3, reps: '12', rest: 60 },
+            { exId: 'leg_ext', sets: 3, reps: '12', rest: 60 }
+          ]
+        }],
+        deloadBackup: [{ key: 'A', sets: [{ exId: 'tt_jim_leja', sets: 2 }, { exId: 'bench', sets: 5 }] }]
+      },
+      active: {
+        dayKey: 'A', startedAt: Date.now(), restTotal: 90,
+        entries: [
+          { exId: 'tt_jim_leja', rows: [{ w: 50, r: 8, done: true }] },
+          { exId: 'bench', rows: [{ w: 60, r: 8, done: true }, { w: 60, r: 7, done: false }] },
+          { exId: 'tt_privedenie_bedra', rows: [{ w: 30, r: 10, done: false }] }
+        ]
+      },
+      history: [
+        {
+          id: 'h1', ts: Date.now() - 86400000, dayKey: 'A', dayName: 'Тест', duration: 3600, volume: 999,
+          entries: [
+            { exId: 'tt_jim_leja', sets: [{ w: 50, r: 10 }] },
+            { exId: 'bench', sets: [{ w: 60, r: 8 }, { w: 60, r: 8 }] },
+            { exId: 'tt_privedenie_bedra', sets: [{ w: 30, r: 10 }] }
+          ]
+        },
+        {
+          id: 'h2', ts: Date.now() - 2 * 86400000, dayKey: 'B', dayName: 'Тест2', duration: 1800, volume: 300,
+          entries: [{ exId: 'tt_privedenie_bedra', sets: [{ w: 30, r: 10 }] }]
+        }
+      ],
+      createdAt: Date.now() - 100000
+    };
+    localStorage.setItem(KEY, JSON.stringify(seed));
+
+    var done = false;
+    var fr = document.createElement('iframe');
+    fr.style.display = 'none';
+    fr.src = '../index.html?migtest=1';
+
+    function finishMigration() {
+      if (done) return;
+      done = true;
+      try {
+        var M = fr.contentWindow && fr.contentWindow.DS;
+        var p = M && M.S;
+        ck('миграция localStorage: приложение загрузилось', !!p);
+        if (p) {
+          ck('selected: алиасы переведены, удалённое убрано, дубли слиты',
+            p.selected.join(',') === 'bench,leg_raise,hyperext', p.selected.join(','));
+          ck('weights: ключи канонические, вес сохранён',
+            !p.weights.tt_jim_leja && !p.weights.tt_privedenie_bedra &&
+            p.weights.bench && p.weights.bench.w === 60 && !!p.weights.leg_raise,
+            JSON.stringify(p.weights));
+          var d0 = p.program && p.program.days && p.program.days[0];
+          ck('program: дубли в дне слиты, удалённое убрано',
+            d0 && d0.items.map(function (i) { return i.exId; }).join(',') === 'bench,leg_ext',
+            d0 ? d0.items.map(function (i) { return i.exId; }).join(',') : 'нет дня');
+          var bk = p.program && p.program.deloadBackup && p.program.deloadBackup[0];
+          ck('deloadBackup перенесён без дублей',
+            bk && bk.sets.length === 1 && bk.sets[0].exId === 'bench' && bk.sets[0].sets === 2,
+            JSON.stringify(bk && bk.sets));
+          ck('active: подходы объединены, удалённое убрано',
+            p.active && p.active.entries.length === 1 && p.active.entries[0].exId === 'bench' &&
+            p.active.entries[0].rows.length === 3 && p.active.entries[0].sets === 3,
+            JSON.stringify(p.active && p.active.entries));
+          ck('history: подходы слиты, объём пересчитан, пустые записи убраны',
+            p.history.length === 1 && p.history[0].entries.length === 1 &&
+            p.history[0].entries[0].exId === 'bench' && p.history[0].entries[0].sets.length === 3 &&
+            p.history[0].volume === 1460,
+            JSON.stringify(p.history.map(function (h) { return [h.entries.length, h.volume]; })));
+          ck('byId и lastEntry понимают старые id',
+            M.byId('tt_jim_leja') === M.byId('bench') && !!M.lastEntry('tt_jim_leja'), 'ok');
+        }
+      } catch (e) {
+        log.push('ERROR migration iframe: ' + (e && e.message || e));
+      } finally {
+        restoreLS();
+        try { document.body.removeChild(fr); } catch (e) {}
+        finish();
+      }
+    }
+
+    fr.onload = finishMigration;
+    document.body.appendChild(fr);
+    setTimeout(finishMigration, 6000);
+  } catch (e) {
+    log.push('ERROR migration setup: ' + (e && e.message || e));
+    restoreLS();
+    finish();
+  }
 })();
 </script></body></html>

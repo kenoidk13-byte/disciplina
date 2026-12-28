@@ -62,13 +62,124 @@
       });
       if (p.program && Array.isArray(p.program.days)) {
         p.program.days.forEach(function (d) {
-          if (Array.isArray(d.groups)) d.groups = migrateGroups(d.groups);
+          if (d && Array.isArray(d.groups)) d.groups = migrateGroups(d.groups);
         });
       }
+      migrateCatalogState(p);
       return p;
     } catch (e) {
       return base;
     }
+  }
+
+  /* канонический id упражнения: объединённые дубли ведут на выжившее упражнение */
+  function canonId(id) {
+    return (D.ALIAS && D.ALIAS[id]) || id;
+  }
+
+  /* Перевод сохранённого состояния на почищенный каталог: старые id дублей
+     заменяются на канонические, повторы внутри дня/записи сливаются,
+     удалённые упражнения вычищаются. */
+  function migrateCatalogState(p) {
+    function known(id) { return typeof id === 'string' && !!D.BY_ID[canonId(id)]; }
+    function cid(id) { return canonId(id); }
+
+    p.selected = p.selected.map(cid).filter(function (id, i, a) {
+      return D.BY_ID[id] && a.indexOf(id) === i;
+    });
+
+    if (p.weights && typeof p.weights === 'object') {
+      var w = {};
+      Object.keys(p.weights).forEach(function (k) {
+        if (!known(k) || !p.weights[k] || typeof p.weights[k] !== 'object') return;
+        var c = cid(k);
+        if (!w[c] || k === c) w[c] = p.weights[k];
+      });
+      p.weights = w;
+    }
+
+    if (p.program && typeof p.program === 'object') {
+      if (Array.isArray(p.program.days)) {
+        p.program.days.forEach(function (d) {
+          if (!d || !Array.isArray(d.items)) return;
+          var seen = {};
+          var items = [];
+          d.items.forEach(function (it) {
+            if (!it || typeof it !== 'object' || !known(it.exId)) return;
+            var id = cid(it.exId);
+            if (seen[id]) return;
+            seen[id] = true;
+            it.exId = id;
+            items.push(it);
+          });
+          d.items = items;
+        });
+        if (!p.program.days.length || p.program.days.every(function (d) {
+          return !d || !Array.isArray(d.items) || !d.items.length;
+        })) p.program = null;
+      }
+      if (p.program && Array.isArray(p.program.deloadBackup)) {
+        p.program.deloadBackup.forEach(function (bd) {
+          if (!bd || !Array.isArray(bd.sets)) return;
+          var seen = {};
+          bd.sets = bd.sets.filter(function (s) {
+            if (!s || !known(s.exId)) return false;
+            s.exId = cid(s.exId);
+            if (seen[s.exId]) return false;
+            seen[s.exId] = true;
+            return true;
+          });
+        });
+      }
+    }
+
+    if (p.active && Array.isArray(p.active.entries)) {
+      var map = {}, list = [];
+      p.active.entries.forEach(function (e) {
+        if (!e || !known(e.exId) || !Array.isArray(e.rows)) return;
+        var id = cid(e.exId);
+        e.exId = id;
+        if (map[id]) {
+          map[id].rows = map[id].rows.concat(e.rows);
+          map[id].sets = map[id].rows.length;
+        } else {
+          e.sets = e.rows.length;
+          map[id] = e;
+          list.push(e);
+        }
+      });
+      p.active.entries = list;
+      if (!list.length) p.active = null;
+    }
+
+    p.history = p.history.filter(function (h) {
+      return h && typeof h === 'object' && Array.isArray(h.entries);
+    });
+    p.history = p.history.map(function (h) {
+      var map = {}, list = [];
+      h.entries.forEach(function (e) {
+        if (!e || !known(e.exId) || !Array.isArray(e.sets)) return;
+        var id = cid(e.exId);
+        if (map[id]) {
+          map[id].sets = map[id].sets.concat(e.sets);
+        } else {
+          var copy = {};
+          Object.keys(e).forEach(function (k) { copy[k] = e[k]; });
+          copy.exId = id;
+          map[id] = copy;
+          list.push(copy);
+        }
+      });
+      var vol = 0;
+      list.forEach(function (e) {
+        e.sets.forEach(function (s) {
+          if (s) vol += (Number(s.w) || 0) * (Number(s.r) || 0);
+        });
+      });
+      h.entries = list;
+      if (list.length) h.volume = vol;
+      return h;
+    }).filter(function (h) { return h.entries.length > 0; });
   }
 
   function save() {
@@ -153,7 +264,7 @@
     if (name !== 'session') window.scrollTo(0, 0);
   }
 
-  function byId(id) { return D.BY_ID[id]; }
+  function byId(id) { return D.BY_ID[canonId(id)]; }
 
   function pool() {
     return S.selected.map(byId).filter(Boolean);
@@ -1082,22 +1193,23 @@
   function stepFor(ex) { return D.STEP[ex.eq] || 0; }
 
   function lastEntry(exId) {
+    var id = canonId(exId);
     for (var i = 0; i < S.history.length; i++) {
-      var es = (S.history[i].entries || []).filter(function (e) { return e.exId === exId; });
+      var es = (S.history[i].entries || []).filter(function (e) { return canonId(e.exId) === id; });
       if (es.length) return es[0];
     }
     return null;
   }
 
   function weightFor(exId) {
-    var w = S.weights[exId];
+    var w = S.weights[canonId(exId)];
     return w && typeof w.w === 'number' ? w.w : 0;
   }
 
   function exerciseSeries(exId) {
-    var out = [];
+    var id = canonId(exId), out = [];
     for (var i = S.history.length - 1; i >= 0; i--) {
-      var es = (S.history[i].entries || []).filter(function (e) { return e.exId === exId; });
+      var es = (S.history[i].entries || []).filter(function (e) { return canonId(e.exId) === id; });
       if (es.length) {
         var maxW = Math.max.apply(null, es[0].sets.map(function (s) { return s.w; }));
         out.push(maxW);
@@ -1317,7 +1429,8 @@
     get UI() { return UI; },
     save: save, go: go, toast: toast, render: render, esc: esc, num: num, clamp: clamp,
     kg: kg, mmss: mmss, mins: mins, plural: plural, dateShort: dateShort, dateLong: dateLong,
-    byId: byId, pool: pool, isAvailable: isAvailable, scheme: scheme, itemFrom: itemFrom,
+    byId: byId, canonId: canonId, migrateCatalogState: migrateCatalogState,
+    pool: pool, isAvailable: isAvailable, scheme: scheme, itemFrom: itemFrom,
     restFor: restFor, isBase: isBase, itemCap: itemCap,
     orderItems: orderItems, groupRank: groupRank, PAT_RANK: PAT_RANK,
     generateProgram: generateProgram, regenerateDay: regenerateDay, pruneProgram: pruneProgram,
