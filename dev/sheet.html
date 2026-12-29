@@ -5,11 +5,12 @@
 </head><body>
 <div id="app" class="app"></div>
 <pre id="out"></pre>
-<script src="../data.js"></script><script src="../app.js"></script><script src="../ui.js"></script>
+<script src="../data.js"></script><script src="../engine.js"></script>
+<script src="../app.js"></script><script src="../ui.js"></script>
 <script>
 (function () {
   var DS = window.DS, UI = DS.UI, out = [];
-  function log(s) { out.push(s); document.getElementById('out').textContent = out.join('\n'); }
+  function log(s) { out.push(s); document.getElementById('out').textContent = out.join('\n'); if (/FAIL/.test(s)) document.title = 'FAIL'; }
   function tick(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function pe(type, el, y) {
     el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1,
@@ -83,7 +84,9 @@
       log('rest: first="' + c1 + '" second="' + c2 + '"');
     }
 
-    log('RESULT ' + (out.filter(function (s) { return /FAIL/.test(s); }).length ? 'FAIL' : 'PASS'));
+    var fails = out.filter(function (s) { return /FAIL/.test(s); }).length;
+    document.title = fails ? 'FAIL' : 'PASS';
+    log('RESULT ' + (fails ? 'FAIL' : 'PASS'));
   })();
 })();
 </script>

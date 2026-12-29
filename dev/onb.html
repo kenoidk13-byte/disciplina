@@ -3,7 +3,8 @@
 <link rel="stylesheet" href="../app.css"></head><body>
 <div id="app" class="app"></div>
 <pre id="out" style="padding:14px;font-size:12px;white-space:pre-wrap;color:#9f9"></pre>
-<script src="../data.js"></script><script src="../app.js"></script><script src="../ui.js"></script>
+<script src="../data.js"></script><script src="../engine.js"></script>
+<script src="../app.js"></script><script src="../ui.js"></script>
 <script>
 (function () {
   var log = [];
@@ -45,7 +46,9 @@
 
     var it = S.program.days[0].items[0];
     ck('схема под сушку', it.lo === 8 || it.lo === 10 || it.lo === 12, it.lo + '-' + it.hi);
-    ck('день заполнен', S.program.days[0].items.length >= 4, S.program.days[0].items.length);
+    var offSel = 0;
+    S.program.days.forEach(function (d) { d.items.forEach(function (it) { if (S.selected.indexOf(it.exId) === -1) offSel++; }); });
+    ck('день заполнен (>=2 упр. из выбранных 8, только выбранное оборудование/пул)', S.program.days[0].items.length >= 2 && offSel === 0, S.program.days[0].items.length + ' offSel=' + offSel);
 
     document.querySelector('[data-act="start"]').click();
     ck('тренировка стартовала', !!S.active);

@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>adaptive</title>
+<link rel="stylesheet" href="../app.css">
+<style>
+  html, body { margin: 0; background: #111; color: #eee; font: 13px/1.4 system-ui, sans-serif; }
+  pre { padding: 14px; white-space: pre-wrap; color: #9f9; font-size: 12px; }
+  iframe { display: block; border: 0; margin: 4px 0; background: #000; }
+</style>
+<script>
+  window.__origLS = localStorage.getItem('disciplina.v1');
+  window.__origCorrupt = {};
+  for (var i = localStorage.length - 1; i >= 0; i--) {
+    var k = localStorage.key(i);
+    if (k && k.indexOf('disciplina.v1.corrupt.') === 0) {
+      window.__origCorrupt[k] = localStorage.getItem(k);
+      localStorage.removeItem(k);
+    }
+  }
+  localStorage.removeItem('disciplina.v1');
+</script>
+</head>
+<body>
+<div id="app" class="app"></div>
+<pre id="out"></pre>
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../app.js"></script>
+<script src="../ui.js"></script>
+<script>
+(function () {
+  var D = window.D, DSE = window.DSE, DS = window.DS, S = DS.S, UI = DS.UI;
+  var DAY_MS = 86400000;
+  var log = [];
+  var iframes = [];
+  var realRandom = Math.random, randomCalls = 0;
+  var realConfirm = window.confirm, confirmCalls = 0;
+
+  Math.random = function () { randomCalls++; return realRandom.apply(Math, arguments); };
+  window.confirm = function () { confirmCalls++; return false; };
+
+  function ck(name, cond, extra) {
+    log.push((cond ? 'OK   ' : 'FAIL ') + name + (extra !== undefined && !cond ? ' :: ' + extra : (extra !== undefined ? ' :: ' + extra : '')));
+  }
+  function q(sel) { return document.querySelector(sel); }
+  function qa(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function resetProgress() {
+    S.history = [];
+    S.weights = {};
+    S.progress = {};
+    S.active = null;
+    UI.pendingFeel = null;
+    UI.summary = null;
+    if (S.program) {
+      delete S.program.deload;
+      delete S.program.deloadBackup;
+      delete S.program.deloadSnooze;
+      delete S.program.deloadDeclined;
+    }
+    DS.save();
+  }
+  function baseSetup() {
+    S.selected = D.EXERCISES.map(function (e) { return e.id; });
+    S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+    S.onboarded = true;
+    S.buildMode = 'auto';
+    S.customDays = [];
+    S.daysPerWeek = 3;
+    S.goal = 'mass';
+    S.settings = { rirEnabled: true, rirMode: 'minimal', feelEnabled: true };
+    S.blocks = [];
+    S.active = null;
+    resetProgress();
+    DS.generateProgram({ fresh: true });
+  }
+
+  function runBenchSession(opts) {
+    resetProgress();
+    S.goal = 'mass';
+    S.weights = { bench: { w: opts.w, r: 10 } };
+    var planned = opts.planned || 3;
+    var lo = opts.lo !== undefined ? opts.lo : 6;
+    var hi = opts.hi !== undefined ? opts.hi : 12;
+    var tRir = opts.targetRir !== undefined ? opts.targetRir : 2;
+    var rows = [];
+    for (var i = 0; i < planned; i++) {
+      var rVal = opts.reps[i] !== undefined ? opts.reps[i] : 12;
+      var row = { w: opts.w, r: rVal, done: opts.done ? !!opts.done[i] : true };
+      if (opts.rirs && opts.rirs[i] !== undefined && opts.rirs[i] !== null) row.rir = opts.rirs[i];
+      rows.push(row);
+    }
+    S.active = {
+      dayKey: 'A', name: 'Тест', startedAt: Date.now() - 3600000, feel: null,
+      entries: [{
+        exId: 'bench', sets: planned, plannedSets: planned, lo: lo, hi: hi,
+        rest: 120, rir: tRir, targetRir: tRir, role: 'base',
+        rows: rows
+      }]
+    };
+    if (opts.feel) DS.setPendingFeel(opts.feel);
+    DS.finishSession();
+    return {
+      w: S.weights.bench.w,
+      targetR: S.weights.bench.targetR,
+      wave: S.weights.bench.wave,
+      bumps: UI.summary.bumps.slice(),
+      holds: UI.summary.holds.slice(),
+      backoffs: UI.summary.backoffs.slice(),
+      h: S.history[0]
+    };
+  }
+
+  async function iframeRun(query, seedObj, rawString, fn, width) {
+    return new Promise(function (resolve) {
+      var KEY = 'disciplina.v1';
+      localStorage.removeItem(KEY);
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k);
+      }
+      if (rawString !== undefined && rawString !== null) localStorage.setItem(KEY, rawString);
+      else if (seedObj) localStorage.setItem(KEY, JSON.stringify(seedObj));
+
+      var fr = document.createElement('iframe');
+      fr.style.width = (width || 390) + 'px';
+      fr.style.height = '900px';
+      fr.style.border = '0';
+      fr.src = '../index.html?' + query;
+      iframes.push(fr);
+      var done = false;
+      function finish(err) {
+        if (done) return;
+        done = true;
+        try {
+          if (fr.parentNode) fr.parentNode.removeChild(fr);
+          var idx = iframes.indexOf(fr);
+          if (idx !== -1) iframes.splice(idx, 1);
+        } catch (e) {}
+        localStorage.removeItem(KEY);
+        for (var j = localStorage.length - 1; j >= 0; j--) {
+          var k2 = localStorage.key(j);
+          if (k2 && k2.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k2);
+        }
+        if (err) { ck('iframe ' + query + ': исключение', false, String(err && err.stack || err)); resolve(); }
+        else resolve();
+      }
+      fr.onload = function () {
+        setTimeout(function () {
+          try {
+            var w = fr.contentWindow;
+            if (!w || !w.DS) { finish('нет window.DS после onload'); return; }
+            fn(w, w.DS, w.DS.S, w.document, function (name, cond, extra) { ck(name, cond, extra); });
+            finish();
+          } catch (e) { finish(e); }
+        }, 30);
+      };
+      document.body.appendChild(fr);
+      setTimeout(function () { if (!done) finish('таймаут загрузки iframe'); }, 12000);
+    });
+  }
+
+  function overflowInfo(doc) {
+    var de = doc.documentElement;
+    if (de.scrollWidth <= de.clientWidth + 1) return '';
+    var vw = de.clientWidth, bad = [];
+    doc.querySelectorAll('.app *').forEach(function (el) {
+      if (el.closest('.chips') || el.closest('.sheet-b')) return;
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > vw + 1) bad.push((el.className || el.tagName) + ' r=' + Math.round(r.right));
+    });
+    return 'scrollW=' + de.scrollWidth + ' clientW=' + de.clientWidth + ' :: ' + bad.slice(0, 5).join(' | ');
+  }
+  function smallButtons(doc) {
+    var small = [];
+    doc.querySelectorAll('button').forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.height < 36) {
+        var st = b.ownerDocument.defaultView.getComputedStyle(b);
+        if (st.display !== 'none' && st.visibility !== 'hidden') small.push((b.className || 'btn') + ' h=' + Math.round(r.height));
+      }
+    });
+    return small;
+  }
+
+  async function main() {
+    try {
+      baseSetup();
+
+      /* ===== 1. Двойная прогрессия ===== */
+      var r1 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12], rirs: [2, 2, 2] });
+      ck('прогрессия: 12/12/12 при RIR 2 → вес +2.5, повторы сброшены к 6',
+        r1.w === 42.5 && r1.targetR === 6 && r1.bumps.length === 1 && r1.backoffs.length === 0 && r1.wave === 0,
+        JSON.stringify({ w: r1.w, targetR: r1.targetR, b: r1.bumps.length }));
+      ck('прогрессия: объяснение повышения заполнено', r1.bumps[0] && r1.bumps[0].reason.length > 15, r1.bumps[0] && r1.bumps[0].reason);
+      DS.startSession({ key: 'A', name: 'Грудь', items: [{ exId: 'bench', sets: 3, lo: 6, hi: 12, rir: 2 }] });
+      ck('прогрессия: новая тренировка предзаполнена targetR = 6',
+        S.active && S.active.entries[0].rows[0].r === 6 && S.active.entries[0].startReps === 6,
+        S.active && S.active.entries[0].rows.map(function (r) { return r.r; }).join(','));
+      S.active = null;
+
+      var r2 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [6, 6, 6], rirs: [2, 2, 2] });
+      ck('прогрессия: 6/6/6 → вес держим, цель повторов +1 (7)',
+        r2.w === 40 && r2.targetR === 7 && r2.bumps.length === 0 && r2.holds.length === 1, JSON.stringify({ w: r2.w, tR: r2.targetR }));
+
+      var r3 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 11], rirs: [2, 2, 2] });
+      ck('прогрессия: 12/12/11 (не все на hi) → вес не растёт', r3.w === 40 && r3.bumps.length === 0 && r3.targetR === 12, JSON.stringify({ w: r3.w, tR: r3.targetR }));
+
+      var r4 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12], rirs: [0, 0, 0] });
+      ck('прогрессия: RIR 0 (отказ) ниже цели → вес не растёт', r4.w === 40 && r4.bumps.length === 0, String(r4.w));
+
+      var r5 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12], rirs: [2, 2, 2], feel: 'hard' });
+      ck('прогрессия: ощущения «тяжело» → вес не растёт даже при верхе диапазона',
+        r5.w === 40 && r5.bumps.length === 0 && r5.h.feel === 'hard', String(r5.w));
+
+      var r6 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12] });
+      ck('прогрессия: без RIR и без ощущений → вес не повышается автоматически',
+        r6.w === 40 && r6.bumps.length === 0 && r6.h.entries[0].sets.every(function (s) { return !('rir' in s); }),
+        r6.holds[0] && r6.holds[0].reason);
+
+      var r7 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12], feel: 'normal' });
+      ck('прогрессия: без RIR, но ощущения «нормально» + все hi → можно повысить', r7.w === 42.5 && r7.bumps.length === 1, String(r7.w));
+
+      var r8 = runBenchSession({ w: 40, planned: 3, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 12], rirs: [3, 3, 3] });
+      ck('прогрессия: RIR 3 выше цели 2 → повышение', r8.w === 42.5, String(r8.w));
+
+      var rP = runBenchSession({ w: 40, planned: 4, lo: 6, hi: 12, targetRir: 2, reps: [12, 12, 0, 0], rirs: [2, 2], done: [true, true, false, false] });
+      ck('неполная тренировка: сохранены только 2 выполненных подхода, plannedSets=4, вес не растёт',
+        rP.w === 40 && rP.h.entries[0].sets.length === 2 && rP.h.entries[0].plannedSets === 4 &&
+        rP.h.volume === 40 * 24 && S.history.length === 1,
+        JSON.stringify({ w: rP.w, sets: rP.h.entries[0].sets.length, planned: rP.h.entries[0].plannedSets, vol: rP.h.volume }));
+      var parsedLS = JSON.parse(localStorage.getItem('disciplina.v1'));
+      ck('неполная тренировка: LS round-trip сохраняет sets.length=2 и plannedSets=4 и отсутствие RIR не превращает в 0',
+        parsedLS.history[0].entries[0].sets.length === 2 && parsedLS.history[0].entries[0].plannedSets === 4 &&
+        parsedLS.history[0].entries[0].sets.every(function (s) { return s.rir === 2; }));
+
+      /* RIR 0 хранится и переживает LS как 0 */
+      resetProgress();
+      S.active = {
+        dayKey: 'A', name: 'RIR', startedAt: Date.now(),
+        entries: [{ exId: 'bench', sets: 1, plannedSets: 1, lo: 6, hi: 12, rir: 2, rows: [{ w: 40, r: 12, done: true }] }]
+      };
+      DS.cycleSetRir(0, 0);
+      ck('RIR: первый клик undefined → 0', S.active.entries[0].rows[0].rir === 0, String(S.active.entries[0].rows[0].rir));
+      ck('RIR: 0 сериализуется в localStorage как число 0',
+        JSON.parse(localStorage.getItem('disciplina.v1')).active.entries[0].rows[0].rir === 0);
+      var seq = [S.active.entries[0].rows[0].rir], cur;
+      for (var ci = 0; ci < 6; ci++) {
+        DS.cycleSetRir(0, 0);
+        cur = S.active.entries[0].rows[0].rir;
+        seq.push(typeof cur === 'number' ? cur : 'u');
+      }
+      ck('RIR: цикл 0→1→2→3→4→5→undefined («неизвестно»)',
+        seq.join(',') === '0,1,2,3,4,5,u', seq.join(','));
+      S.active = null;
+
+      /* Свой вес: вес 0 не выдумывается, прогресс по повторам */
+      resetProgress();
+      S.weights = { pushup: { w: 0, r: 10 } };
+      S.active = {
+        dayKey: 'A', name: 'Свой вес', startedAt: Date.now(),
+        entries: [{
+          exId: 'pushup', sets: 3, plannedSets: 3, lo: 8, hi: 15, rir: 2, targetRir: 2,
+          rows: [{ w: 0, r: 15, rir: 2, done: true }, { w: 0, r: 15, rir: 2, done: true }, { w: 0, r: 15, rir: 2, done: true }]
+        }]
+      };
+      DS.finishSession();
+      ck('свой вес (pushup, STEP=0): вес остаётся 0, прогресс идёт по повторам (action=reps)',
+        S.weights.pushup.w === 0 && rNoneBump() && S.weights.pushup.targetR >= 12 && S.weights.pushup.targetR <= 15,
+        JSON.stringify(S.weights.pushup));
+      function rNoneBump() { return UI.summary.bumps.length === 0 && UI.summary.holds.some(function (h) { return h.exId === 'pushup' && h.action === 'reps'; }); }
+
+      /* Никакой волны «2 вперёд — шаг назад» и backoff только при повторной просадке */
+      resetProgress();
+      S.weights = { bench: { w: 60, r: 10, wave: 2 } };
+      var singleLow = runBenchSession({ w: 60, planned: 3, lo: 8, hi: 12, targetRir: 2, reps: [6, 6, 6], rirs: [0, 0, 0] });
+      ck('просадка ниже lo впервые: без резкого шага назад (hold)', singleLow.backoffs.length === 0 && singleLow.w === 60,
+        JSON.stringify({ w: singleLow.w, back: singleLow.backoffs.length }));
+      /* вторая подряд ниже lo на том же весе */
+      S.active = {
+        dayKey: 'A', name: 'Тест', startedAt: Date.now(),
+        entries: [{
+          exId: 'bench', sets: 3, plannedSets: 3, lo: 8, hi: 12, rir: 2, targetRir: 2,
+          rows: [{ w: 60, r: 5, rir: 0, done: true }, { w: 60, r: 5, rir: 0, done: true }, { w: 60, r: 5, rir: 0, done: true }]
+        }]
+      };
+      DS.finishSession();
+      ck('повторная просадка ниже lo с RIR 0 → мягкий backoff на шаг (не по волне)',
+        UI.summary.backoffs.length === 1 && S.weights.bench.w === 57.5 && S.weights.bench.wave === 0,
+        JSON.stringify({ w: S.weights.bench.w, back: UI.summary.backoffs.length }));
+
+      /* setSessionFeel по истории */
+      var hid = S.history[0].id;
+      DS.setSessionFeel('hard', hid);
+      ck('setSessionFeel обновляет ощущения прошлой тренировки в истории', S.history[0].feel === 'hard' && DSE.TrainingHistory.findById(S, hid).feel === 'hard');
+      S.history = [];
+
+      /* Настройки RIR и ощущений */
+      DS.setRirMode('extended');
+      ck('setRirMode extended сохраняется', S.settings.rirMode === 'extended' && JSON.parse(localStorage.getItem('disciplina.v1')).settings.rirMode === 'extended');
+      DS.setRirMode('minimal');
+      var prevRirEn = S.settings.rirEnabled;
+      DS.toggleSetting('rirEnabled');
+      ck('toggleSetting rirEnabled переключает булев флаг', S.settings.rirEnabled === !prevRirEn);
+      DS.toggleSetting('rirEnabled');
+
+      /* ===== 2. Объём: план, факт 7 дней, блок ===== */
+      baseSetup();
+      var nowV = Date.now();
+      S.program.block.startedAt = nowV - 14 * DAY_MS;
+      S.program.createdAt = nowV - 14 * DAY_MS;
+      var planBefore = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (it) { return it.exId + ':' + it.sets; }); }));
+      S.history = [
+        { id: 'v1', ts: nowV - 2 * DAY_MS, dayKey: 'A', dayName: 'A', volume: 0, entries: [{ exId: 'bench', sets: [{ w: 60, r: 8, done: true }, { w: 60, r: 8, done: true }, { w: 60, r: 8, done: false }] }] },
+        { id: 'v2', ts: nowV - 10 * DAY_MS, dayKey: 'A', dayName: 'A', volume: 0, entries: [{ exId: 'bench', sets: [{ w: 60, r: 8, done: true }, { w: 60, r: 8, done: true }] }] }
+      ];
+      var f7 = DSE.VolumeCalculator.factFromRecords(S.history, nowV - 7 * DAY_MS, nowV);
+      var rep = DSE.VolumeCalculator.report(S, nowV);
+      var planNow = DSE.VolumeCalculator.plan(S.program);
+      ck('объём: план из VolumeCalculator.plan совпадает с weekVolume().total',
+        D.GORDER.every(function (m) { return Math.abs(planNow[m].total - (DS.weekVolume()[m] || 0)) < 0.05; }),
+        JSON.stringify({ planChest: planNow.chest.total, wvChest: DS.weekVolume().chest }));
+      ck('объём: факт за 7 дней считает только done подходы (2 подхода, не 3)', f7.sessions === 1 && Math.abs(f7.muscles.chest.total - planNow.chest.total * 0) >= 0 && f7.muscles.chest.direct === 2, JSON.stringify(f7.muscles.chest));
+      ck('объём: окно блока включает более раннюю тренировку (4 прямых подхода bench за блок против 2 за 7 дней)',
+        rep.muscles.chest.block.direct === 4 && rep.muscles.chest.fact7.direct === 2,
+        JSON.stringify({ b: rep.muscles.chest.block.direct, f7: rep.muscles.chest.fact7.direct }));
+      ck('объём: план никогда не переписывается расчётом факта',
+        JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (it) { return it.exId + ':' + it.sets; }); })) === planBefore);
+      ck('объём: note объясняет фиксированность плана', DSE.VolumeCalculator.note(S, nowV).indexOf('не повышается') !== -1);
+
+      /* ===== 3. Анализ прогресса ===== */
+      function histSeries(exId, list) {
+        return list.map(function (s, i) {
+          return {
+            id: exId + '_' + i, ts: nowV - (i + 1) * 2 * DAY_MS, dayKey: 'A', dayName: 'A', volume: 0, feel: s.feel,
+            entries: [{ exId: exId, lo: s.lo || 6, hi: s.hi || 12, targetRir: s.tRir || 2, plannedSets: s.planned || s.reps.length, sets: s.reps.map(function (r) { var o = { w: s.w, r: r }; if (s.rirs) o.rir = s.rirs[s.reps.indexOf(r)]; return o; }) }]
+          };
+        });
+      }
+      resetProgress();
+      ck('analyzeEx: 0 тренировок → insufficient', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'insufficient');
+      S.history = histSeries('bench', [{ w: 60, reps: [12, 12, 12] }]);
+      ck('analyzeEx: 1 тренировка → insufficient', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'insufficient');
+
+      function flatSeries(n) {
+        var out = [];
+        for (var i = 0; i < n; i++) out.push({ w: 60, reps: [12, 12, 12], rirs: [2, 2, 2] });
+        return out;
+      }
+      S.history = histSeries('bench', flatSeries(2));
+      ck('analyzeEx: 2 одинаковые тренировки → stable (никакого застоя по 2 сессиям)', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'stable', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state);
+      S.history = histSeries('bench', flatSeries(3));
+      ck('analyzeEx: 3 одинаковые → possible_stall', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'possible_stall', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state);
+      S.history = histSeries('bench', flatSeries(4));
+      var st4 = DSE.ProgressAnalyzer.analyzeEx(S, 'bench');
+      ck('analyzeEx: 4 сопоставимые без прироста → stall с причиной', st4.state === 'stall' && st4.reasons.length > 0 && st4.reasons[0].length > 20, st4.state);
+
+      S.history = histSeries('bench', [{ w: 60, reps: [12, 12, 12] }, { w: 60, reps: [12, 11, 10] }, { w: 60, reps: [12, 11, 10] }]);
+      ck('analyzeEx: прирост повторов на том же весе → progress', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'progress', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state);
+
+      S.history = histSeries('bench', [{ w: 65, reps: [8, 8, 8] }, { w: 60, reps: [12, 12, 12] }]);
+      ck('analyzeEx: вес 60→65 кг при lo=6 выполнен → progress (но вывод о мышцах не только по весу)', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'progress');
+
+      S.history = histSeries('bench', [{ w: 40, reps: [6, 6, 6] }, { w: 60, reps: [12, 12, 12] }]);
+      ck('analyzeEx: падение веса/повторов (e1RM -50%) → decline', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state === 'decline', DSE.ProgressAnalyzer.analyzeEx(S, 'bench').state);
+
+      S.history = histSeries('bench', flatSeries(4));
+      S.history.unshift({ id: 'sq1', ts: nowV - 3600000, dayKey: 'B', dayName: 'B', entries: [{ exId: 'squat', sets: [{ w: 80, r: 10 }] }] });
+      S.history.push({ id: 'emptyBench', ts: nowV + 1000, dayKey: 'A', dayName: 'A', entries: [{ exId: 'bench', sets: [] }] });
+      ck('analyzeEx: разные exId не склеиваются и пустые sets:[] игнорируются',
+        DSE.ProgressAnalyzer.analyzeEx(S, 'squat').sessions === 1 && DSE.ProgressAnalyzer.analyzeEx(S, 'bench').sessions === 4,
+        JSON.stringify({ sq: DSE.ProgressAnalyzer.analyzeEx(S, 'squat').sessions, bench: DSE.ProgressAnalyzer.analyzeEx(S, 'bench').sessions }));
+
+      /* ===== 4. Усталость и разгрузка ===== */
+      resetProgress();
+      var fClean = DSE.FatigueAnalyzer.evaluate(S, nowV);
+      ck('усталость: чистая история → score 0, разгрузка не нужна', fClean.score === 0 && !fClean.deloadRecommended && !DS.needsDeload());
+
+      function pushHardHist(n) {
+        S.history = [];
+        for (var i = 0; i < n; i++) {
+          S.history.push({
+            id: 'fat' + i, ts: nowV - i * DAY_MS, dayKey: 'A', dayName: 'A', duration: 2000, volume: 0, feel: 'hard',
+            entries: [{ exId: 'bench', plannedSets: 4, targetRir: 2, lo: 8, hi: 12, sets: [{ w: 60, r: 9, rir: 0 }, { w: 60, r: 7, rir: 0 }] }]
+          });
+        }
+      }
+      pushHardHist(1);
+      ck('усталость: одна тяжёлая тренировка никогда не запускает разгрузку', DSE.FatigueAnalyzer.evaluate(S, nowV).deloadRecommended === false && !DS.needsDeload());
+      pushHardHist(4);
+      var fatEv = DSE.FatigueAnalyzer.evaluate(S, nowV);
+      ck('усталость: серия тяжёлых тренировок с недобором подходов и RIR 0 → разгрузка рекомендуется',
+        fatEv.deloadRecommended === true && fatEv.score >= D.METHOD.fatigue.recommendScore && DS.needsDeload() === true,
+        JSON.stringify({ score: fatEv.score, ss: fatEv.signalSessions }));
+
+      DSE.DeloadEngine.postpone(S, nowV);
+      var evPost = DSE.DeloadEngine.evaluate(S, nowV);
+      ck('разгрузка: «Отложить» подавляет рекомендацию (suppressedBy=postponed)', evPost.suppressedBy === 'postponed' && evPost.needed === false && !DS.needsDeload());
+
+      delete S.program.deloadSnooze;
+      DSE.DeloadEngine.decline(S, nowV);
+      var evDec = DSE.DeloadEngine.evaluate(S, nowV);
+      ck('разгрузка: «Отклонить» подавляет на текущем уровне усталости (suppressedBy=declined)', evDec.suppressedBy === 'declined' && evDec.needed === false);
+      pushHardHist(6);
+      var evMore = DSE.DeloadEngine.evaluate(S, nowV);
+      ck('разгрузка: если усталость выросла после отказа — снова предлагаем (не молчим вечно)', evMore.suppressedBy === null && evMore.needed === true,
+        JSON.stringify({ by: evMore.suppressedBy, score: evMore.score }));
+
+      S.history = [];
+      resetProgress();
+      DS.generateProgram({ fresh: true });
+      var setsBefore = {};
+      S.program.days.forEach(function (d) {
+        d.items.forEach(function (it) { setsBefore[d.key + ':' + it.exId] = { sets: it.sets, rir: it.rir }; });
+      });
+      var weightsBeforeDl = JSON.stringify(S.weights);
+      DS.startDeload({ cutPct: 50 });
+      var dlSt = DS.deloadState();
+      ck('ручная разгрузка: активна, срез 30–50% подходов, RIR >= 3, минимум 1 подход',
+        dlSt && dlSt.active && dlSt.pct >= 30 && dlSt.pct <= 50 &&
+        S.program.days.every(function (d) {
+          return d.items.every(function (it) {
+            var b0 = setsBefore[d.key + ':' + it.exId];
+            return it.sets >= 1 && it.sets === DSE.cutSetsFor(b0.sets, 50) && it.rir >= 3;
+          });
+        }));
+      var midCut = S.program.days[0].items[0].sets;
+      DS.startDeload({ cutPct: 50 });
+      ck('разгрузка: повторный вызов не режет подходы второй раз', S.program.days[0].items[0].sets === midCut);
+      ck('разгрузка: веса в S.weights не тронуты', JSON.stringify(S.weights) === weightsBeforeDl);
+
+      /* пересборка дня в разгрузке держит срез, а endDeload возвращает рабочий объём */
+      DS.regenerateDay('A');
+      var dayAStillCut = S.program.days.filter(function (d) { return d.key === 'A'; })[0].items.every(function (it) {
+        var b0 = setsBefore['A:' + it.exId];
+        return it.sets >= 1 && it.rir >= 3 && (!b0 || it.sets <= b0.sets);
+      });
+      ck('разгрузка: regenerateDay во время разгрузки не возвращает полный объём сразу', dayAStillCut);
+      DS.endDeload();
+      /* точная проверка нетронутых дней (B и остальные) и снятия бэкапа */
+      ck('разгрузка: endDeload снимает флаг и удаляет бэкап, в нетронутых днях подходы восстановлены точно',
+        !DS.deloadState() && !S.program.deload && !S.program.deloadBackup &&
+        S.program.days.filter(function (d) { return d.key !== 'A'; }).every(function (d) {
+          return d.items.every(function (it) { return it.sets === setsBefore[d.key + ':' + it.exId].sets; });
+        }));
+
+      /* ===== 5. Якоря, пины, блок, детерминизм ===== */
+      var goals = ['mass', 'strength', 'relief', 'cut', 'maintain'];
+      var allAnchorOk = true, hingeAnchor = false, dayItemCountOk = true;
+      goals.forEach(function (g) {
+        [2, 3, 4].forEach(function (cnt) {
+          S.goal = g; S.daysPerWeek = cnt; S.buildMode = 'auto'; S.customDays = [];
+          DS.generateProgram({ fresh: true });
+          S.program.days.forEach(function (d) {
+            if (d.items.length < 7 || d.items.length > 9) dayItemCountOk = false;
+            d.items.forEach(function (it) {
+              var ex = DS.byId(it.exId);
+              if (it.anchor && ex.pat === 'hinge') hingeAnchor = true;
+              if (it.anchor !== (it.role === 'anchor')) allAnchorOk = false;
+            });
+          });
+        });
+      });
+      ck('якоря: 5 целей × 2/3/4 дня — hinge никогда не якорь, it.anchor согласован с it.role',
+        allAnchorOk && !hingeAnchor && dayItemCountOk);
+      S.goal = 'mass'; S.daysPerWeek = 3;
+      DS.generateProgram({ fresh: true });
+
+      DS.generateProgram({ fresh: true });
+      var idemFresh1 = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId; }); }));
+      DS.generateProgram({ fresh: true });
+      var idemFresh2 = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId; }); }));
+      DS.generateProgram();
+      var idem1 = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId; }); }));
+      DS.generateProgram();
+      var idem2 = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId; }); }));
+      ck('детерминизм: при одинаковых входных данных программа собирается одинаково (и с нуля, и с фиксированными якорями)',
+        idemFresh1 === idemFresh2 && idem1 === idem2, idemFresh1 === idemFresh2 ? 'fresh ok, rebuild diff' : 'fresh diff');
+
+      var anchorsBefore = JSON.stringify(S.program.block.anchors);
+      var pinDay = S.program.days[0];
+      DS.togglePin(pinDay, 0);
+      var pinnedEx = pinDay.items[0].exId;
+      DS.regenerateDay('B');
+      DS.generateProgram();
+      var stillPinned = S.program.days.some(function (d) { return d.items.some(function (it) { return it.exId === pinnedEx && it.pinned; }); });
+      ck('pin: закреплённое упражнение переживает regenerateDay другого дня и пересборку программы', stillPinned, pinnedEx);
+
+      /* ручная замена: причина, перенос якоря, история и веса старого exId не смешиваются */
+      var dayM = S.program.days[0];
+      var swapIdx = -1;
+      for (var si = 0; si < dayM.items.length; si++) {
+        var sEx = DS.byId(dayM.items[si].exId);
+        if (dayM.items[si].anchor && sEx.pat !== 'hinge') {
+          /* найдём кандидата той же мышцы, которого нет в дне */
+          for (var ci2 = 0; ci2 < D.EXERCISES.length; ci2++) {
+            var cand = D.EXERCISES[ci2];
+            if (cand.pat === 'hinge' || !DS.isAvailable(cand)) continue;
+            if (DSE.TrainingMethod.primaryMuscle(cand) !== DSE.TrainingMethod.primaryMuscle(sEx)) continue;
+            if (dayM.items.some(function (x) { return x.exId === cand.id; })) continue;
+            S.weights[sEx.id] = { w: 77.5, r: 9, targetR: 8 };
+            S.history.push({ id: 'oldh_' + sEx.id, ts: nowV - 500000, dayKey: dayM.key, dayName: dayM.name, entries: [{ exId: sEx.id, sets: [{ w: 77.5, r: 9 }] }] });
+            var oldExId = sEx.id, newExId = cand.id;
+            var resSwap = DS.manualSwapItem(dayM, si, newExId, 'Тестовая причина замены');
+            ck('manualSwapItem: замена выполнена, якорь перенесён, история/веса exId не смешаны',
+              !!resSwap && resSwap.exId === newExId && resSwap.anchor === true &&
+              S.weights[oldExId] && S.weights[oldExId].w === 77.5 &&
+              !S.weights[newExId] &&
+              S.history[0].entries[0].exId === oldExId &&
+              DSE.ProgramGenerator.recordSwap && (function () {
+                var ch = S.program.block.anchorChanges[S.program.block.anchorChanges.length - 1];
+                return ch && ch.from === oldExId && ch.to === newExId && ch.reason === 'Тестовая причина замены';
+              })(),
+              JSON.stringify(S.program.block.anchorChanges.slice(-1)));
+            swapIdx = si;
+            break;
+          }
+        }
+        if (swapIdx !== -1) break;
+      }
+      ck('manualSwapItem: тестовый сценарий отработал', swapIdx !== -1);
+      var histOldBeforeBlocks = JSON.stringify(S.history);
+      var blocksBefore = (S.blocks || []).length;
+      DS.startNewBlock();
+      ck('startNewBlock: старый блок архивирован в S.blocks, новый блок чистый, история не тронута',
+        (S.blocks || []).length === blocksBefore + 1 && S.program.block.anchorChanges.length === 0 &&
+        JSON.stringify(S.history) === histOldBeforeBlocks);
+      ck('Math.random не вызывался во всех операциях генерации/замены/блока', randomCalls === 0, String(randomCalls));
+
+      /* ===== 6. UI на главном окне: обзор, настройки, RIR-строки ===== */
+      baseSetup();
+      UI.volView = 'plan';
+      DS.go('program');
+      ck('program: volumePanel plan — details.vol[open], .vol-sum «в норме», >=8 .volrow и .vol-n i',
+        !!q('details.vol[open]') && (q('.vol-sum') && q('.vol-sum').textContent.indexOf('в норме') !== -1) &&
+        qa('.volrow').length >= 8 && qa('.vol-n i').length >= 8);
+      UI.volView = 'fact7';
+      DS.go('program');
+      ck('program: вкладка факта за 7 дней рендерится с .volrow', qa('details.vol-fact .volrow').length >= 8);
+      UI.volView = 'plan';
+
+      S.program.reviewAt = Date.now() - 1000;
+      S.program.block.reviewSnoozeUntil = 0;
+      DS.go('program');
+      var keepBtn = q('[data-act="keepBlock"]');
+      ck('обзор блока: карточка «Пора обновить план» и кнопка keepBlock без confirm',
+        q('#app').textContent.indexOf('Пора обновить план') !== -1 && !!keepBtn && confirmCalls === 0);
+      if (keepBtn) keepBtn.click();
+      ck('обзор блока: «Оставить план» откладывает обзор без confirm', !DS.needsReview() && confirmCalls === 0);
+
+      DS.startSession(S.program.days[0]);
+      var setEl = q('.set');
+      ck('session: .set сохраняет сетку из 4 ячеек, RIR отдельным блоком .rirrow',
+        setEl && setEl.children.length === 4 && qa('.rirrow').length > 0 && qa('.rirbtn').length > 0);
+      ck('session: .sess-hint содержит RIR при включённом RIR', q('.sess-hint') && q('.sess-hint').textContent.indexOf('RIR') !== -1);
+      S.settings.rirEnabled = false;
+      DS.render();
+      ck('session: при rirEnabled=false ни .rirrow, ни слова RIR в подсказке нет',
+        qa('.rirrow').length === 0 && q('.sess-hint').textContent.indexOf('RIR') === -1);
+      S.settings.rirEnabled = true;
+      DS.render();
+      if (q('.rirbtn')) q('.rirbtn').click();
+      ck('session: клик по .rirbtn ставит RIR 0', S.active.entries[0].rows[0].rir === 0, String(S.active.entries[0].rows[0].rir));
+      S.active.entries[0].rows.forEach(function (r) { r.done = true; });
+      DS.finishSession();
+      ck('finish: экран итогов с кнопками ощущений и причинами', UI.route.name === 'finish' && qa('.feel-grid [data-act="setFeel"]').length === 3);
+      var feelHardBtn = q('.feel-grid [data-act="setFeel"][data-v="hard"]');
+      if (feelHardBtn) feelHardBtn.click();
+      ck('finish: выбор «Тяжело» сохраняется в историю', S.history[0].feel === 'hard' && S.history[0].id && DS.byId(S.history[0].entries[0].exId) !== null);
+
+      UI.detailId = S.history[0].id;
+      DS.go('detail');
+      ck('detail: в .set.ro ровно 4 ячейки (RIR не 5-й ячейкой)', qa('.set.ro').length > 0 && qa('.set.ro').every(function (el) { return el.children.length === 4; }));
+      DS.go('settings');
+      ck('settings: ровно 4 .met, 2 .seg, 5 setGoal, футер версии',
+        qa('.met').length === 4 && qa('.seg').length === 2 && qa('[data-act="setGoal"]').length === 5 &&
+        q('#app').textContent.indexOf('версия ' + D.VERSION) !== -1);
+      ck('UI: window.confirm ни разу не понадобился', confirmCalls === 0, String(confirmCalls));
+
+      /* ===== 7. Миграции в iframe (реальный index.html) ===== */
+      var oldBenchSets = [{ w: 60, r: 8 }, { w: 60, r: 7 }];
+      var legacySeed = {
+        v: 1, onboarded: true, goal: 'mass', daysPerWeek: 2, buildMode: 'auto',
+        customDays: [{ groups: ['arms'] }],
+        equipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'],
+        selected: ['bench', 'db_incline', 'hyperext', 'squat', 'bb_row', 'ohp', 'lat_raise'],
+        weights: { bench: { w: 60, r: 8 } },
+        program: {
+          name: 'Старый', createdAt: nowV - 20 * DAY_MS,
+          days: [
+            { key: 'A', name: 'Грудь и спина', items: [
+              { exId: 'bench', sets: 4, lo: 6, hi: 12, rest: 120 },
+              { exId: 'db_incline', sets: 3, lo: 8, hi: 12, rest: 90 },
+              { exId: 'hyperext', sets: 3, lo: 10, hi: 15, rest: 60 }
+            ] },
+            { key: 'B', name: 'Ноги и плечи', items: [
+              { exId: 'squat', sets: 4, lo: 6, hi: 10, rest: 150 },
+              { exId: 'ohp', sets: 3, lo: 8, hi: 12, rest: 90 }
+            ] }
+          ]
+        },
+        history: [
+          { id: 'old1', ts: nowV - 3 * DAY_MS, dayKey: 'A', dayName: 'Грудь и спина', duration: 3000, volume: 2000, entries: [{ exId: 'bench', sets: clone(oldBenchSets) }] }
+        ],
+        active: {
+          dayKey: 'A', name: 'Грудь и спина', startedAt: nowV - 600000,
+          entries: [{ exId: 'bench', sets: 2, lo: 6, hi: 12, rest: 120, rows: [{ w: 60, r: 8, done: true }, { w: 60, r: 8, done: false }] }]
+        }
+      };
+      await iframeRun('legacy=' + Date.now(), legacySeed, undefined, function (w, DSi, Si, doc, ick) {
+        ick('legacy миграция: приложение загрузилось и открыло активную тренировку',
+          Si.onboarded === true && DSi.UI.route.name === 'session' && doc.querySelectorAll('.ex-block').length === 1,
+          DSi.UI.route.name);
+        ick('legacy миграция: settings RIR по умолчанию minimal/вкл', Si.settings.rirMode === 'minimal' && Si.settings.rirEnabled === true);
+        ick('legacy миграция: customDays arms → biceps,triceps',
+          Si.customDays[0].groups.join(',') === 'biceps,triceps', Si.customDays[0].groups.join(','));
+        var dayA = Si.program.days[0];
+        ick('legacy миграция: состав, порядок и sets упражнений не изменились',
+          dayA.items.map(function (i) { return i.exId + ':' + i.sets; }).join(',') === 'bench:4,db_incline:3,hyperext:3',
+          dayA.items.map(function (i) { return i.exId + ':' + i.sets; }).join(','));
+        ick('legacy миграция: block и anchors созданы',
+          !!Si.program.block && typeof Si.program.block.anchors === 'object' && Object.keys(Si.program.block.anchors).length > 0);
+        ick('legacy миграция: веса и история не обогащены выдуманным RIR/plannedSets, подходы не изменены',
+          Si.weights.bench.w === 60 && !('plannedSets' in Si.history[0].entries[0]) &&
+          Si.history[0].entries[0].sets.every(function (s) { return !('rir' in s); }) &&
+          JSON.stringify(Si.history[0].entries[0].sets) === JSON.stringify(oldBenchSets) &&
+          Si.history[0].volume === 60 * 8 + 60 * 7,
+          JSON.stringify(Si.history[0]));
+        var beforeIdem = JSON.stringify(Si);
+        DSi.migrateEngineState(Si);
+        ick('legacy миграция: идемпотентность migrateEngineState', JSON.stringify(Si) === beforeIdem);
+        /* UI на старой активной тренировке работает, клик RIR ставит 0 и сохраняет */
+        var rb = doc.querySelector('.rirbtn');
+        ick('legacy миграция: .rirrow отрисован на старой активной сессии', !!rb);
+        if (rb) rb.click();
+        ick('legacy миграция: после клика RIR=0 сохранён в localStorage как 0',
+          JSON.parse(localStorage.getItem('disciplina.v1')).active.entries[0].rows[0].rir === 0);
+      }, 390);
+
+      await iframeRun('corrupt=' + Date.now(), undefined, '{"broken', function (w, DSi, Si, doc, ick) {
+        var keys = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1.corrupt.') === 0) keys.push(k);
+        }
+        ick('битый JSON: приложение поднялось с безопасными дефолтами, без падения',
+          Si.onboarded === false && Array.isArray(Si.selected) && Array.isArray(Si.history) && !!doc.querySelector('#app'));
+        ick('битый JSON: сырой текст сохранён в ключе disciplina.v1.corrupt.*',
+          keys.length === 1 && localStorage.getItem(keys[0]) === '{"broken', keys.join(','));
+      }, 390);
+
+      /* ===== 8. UI 320px без горизонтального переполнения ===== */
+      var clean320 = {
+        v: 1, onboarded: true, goal: 'mass', daysPerWeek: 3, buildMode: 'auto', customDays: [],
+        equipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'],
+        selected: D.EXERCISES.map(function (e) { return e.id; }),
+        weights: {}, program: null, active: null, history: [],
+        settings: { rirEnabled: true, rirMode: 'minimal', feelEnabled: true },
+        progress: {}, blocks: [], createdAt: Date.now() - 10 * DAY_MS
+      };
+      await iframeRun('ui320=' + Date.now(), clean320, undefined, function (w, DSi, Si, doc, ick) {
+        DSi.generateProgram();
+        function checkScreen(name) {
+          var ov = overflowInfo(doc);
+          var sm = smallButtons(doc);
+          ick('320px ' + name + ': без горизонтального переполнения', ov === '', ov);
+          ick('320px ' + name + ': кнопки >= 36px высотой', sm.length === 0, sm.slice(0, 6).join(', '));
+        }
+        Si.goal = 'cut';
+        DSi.generateProgram();
+        DSi.go('program');
+        checkScreen('program (cut)');
+        ick('320px cut: в программе есть подсказка про ходьбу', doc.getElementById('app').textContent.indexOf('ходьбы') !== -1);
+        Si.goal = 'mass';
+        DSi.generateProgram();
+        DSi.UI.volView = 'plan';
+        DSi.go('program');
+        checkScreen('program (vol plan)');
+        DSi.UI.volView = 'fact7';
+        DSi.go('program');
+        checkScreen('program (vol fact7)');
+        DSi.UI.volView = 'block';
+        DSi.go('program');
+        checkScreen('program (vol block)');
+        DSi.UI.volView = 'plan';
+
+        DSi.UI.dayKey = Si.program.days[0].key;
+        DSi.go('day');
+        checkScreen('day');
+        ick('320px day: кнопки закрепления присутствуют', doc.querySelectorAll('.pinbtn').length === Si.program.days[0].items.length);
+
+        DSi.startSession(Si.program.days[0]);
+        checkScreen('session');
+        Si.settings.rirMode = 'extended';
+        DSi.render();
+        checkScreen('session (extended RIR)');
+
+        Si.active.entries.forEach(function (e, ei) {
+          e.rows.forEach(function (r, ri) { r.done = ri < 1; r.rir = ri === 0 ? 2 : undefined; });
+        });
+        DSi.finishSession();
+        checkScreen('finish');
+        var bHard = doc.querySelector('.feel-grid [data-act="setFeel"][data-v="hard"]');
+        ick('320px finish: кнопка ощущения «Тяжело» кликабельна и обновляет запись', !!bHard);
+        if (bHard) bHard.click();
+        ick('320px finish: после клика feel сохранён', Si.history[0].feel === 'hard');
+        checkScreen('finish после setFeel');
+
+        DSi.UI.detailId = Si.history[0].id;
+        DSi.go('detail');
+        checkScreen('detail');
+        DSi.UI.exId = Si.history[0].entries[0].exId;
+        DSi.UI.exBack = 'detail';
+        DSi.go('exercise');
+        checkScreen('exercise');
+        ick('exercise: блок анализа прогресса виден', doc.getElementById('app').textContent.indexOf('Анализ прогресса') !== -1);
+
+        DSi.go('history');
+        checkScreen('history');
+        DSi.go('settings');
+        checkScreen('settings');
+        ick('320px settings: ровно 4 .met и 2 .seg', doc.querySelectorAll('.met').length === 4 && doc.querySelectorAll('.seg').length === 2);
+      }, 320);
+
+    } catch (e) {
+      ck('НЕОБРАБОТАННОЕ ИСКЛЮЧЕНИЕ', false, String(e && e.stack || e));
+    } finally {
+      iframes.forEach(function (f) { try { if (f.parentNode) f.parentNode.removeChild(f); } catch (e) {} });
+      Math.random = realRandom;
+      window.confirm = realConfirm;
+      try {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1') === 0) localStorage.removeItem(k);
+        }
+        if (window.__origLS !== null) localStorage.setItem('disciplina.v1', window.__origLS);
+        Object.keys(window.__origCorrupt || {}).forEach(function (k) {
+          localStorage.setItem(k, window.__origCorrupt[k]);
+        });
+      } catch (e) {}
+    }
+
+    var fails = log.filter(function (l) { return l.indexOf('FAIL ') === 0; });
+    var title = fails.length ? 'FAIL ' + fails.length : 'PASS';
+    document.title = title;
+    document.getElementById('out').textContent =
+      'RESULT ' + title + ' (passed ' + (log.length - fails.length) + '/' + log.length + ', Math.random calls: ' + randomCalls + ', confirm calls: ' + confirmCalls + ')\n\n' +
+      (fails.length ? fails.join('\n') + '\n\n--- ALL ---\n' : '') + log.join('\n');
+  }
+
+  main();
+})();
+</script>
+</body>
+</html>

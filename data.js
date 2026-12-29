@@ -482,12 +482,12 @@ var D = (function () {
       { key: 'B', name: 'Спина и грудь', scope: ['back', 'chest', 'biceps', 'triceps', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
         { pats: ['vpull', 'hpull'], t: 'Тяга' },
         { pats: ['hpull', 'vpull'], t: 'Тяга' },
-        { pats: ['lat_iso'], t: 'Широчайшие' },
         { pats: ['hpush'], t: 'Жим' },
         { pats: ['chest_iso'], t: 'Грудь' },
         { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['biceps'], t: 'Бицепс' },
         { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['triceps'], t: 'Трицепс' }
+        { pats: ['core'], t: 'Пресс' }
       ] }
     ],
     3: [
@@ -496,7 +496,7 @@ var D = (function () {
       { key: 'C', name: 'Бицепс и трицепс', scope: ['biceps', 'triceps', 'back', 'abs'], cap: 3, maxEx: 8, slots: ARMS }
     ],
     4: [
-      { key: 'A', name: 'Ноги и икры', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], cap: 3, maxEx: 8, slots: [
+      { key: 'A', name: 'Ноги и икры', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['squat', 'lunge'], t: 'Приседание' },
         { pats: ['quad_iso'], t: 'Квадрицепс' },
         { pats: ['hinge', 'ham_iso'], t: 'Бицепс бедра' },
@@ -505,7 +505,7 @@ var D = (function () {
         { pats: ['calves'], t: 'Икры' },
         { pats: ['core'], t: 'Пресс' }
       ] },
-      { key: 'B', name: 'Спина и бицепс', scope: ['back', 'biceps', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
+      { key: 'B', name: 'Спина и бицепс', scope: ['back', 'biceps', 'traps', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['vpull', 'hpull'], t: 'Тяга' },
         { pats: ['hpull', 'vpull'], t: 'Тяга' },
         { pats: ['lat_iso'], t: 'Широчайшие' },
@@ -515,7 +515,7 @@ var D = (function () {
         { pats: ['traps'], t: 'Трапеции' },
         { pats: ['core'], t: 'Пресс' }
       ] },
-      { key: 'C', name: 'Грудь и трицепс', scope: ['chest', 'triceps', 'abs'], cap: 3, maxEx: 8, slots: [
+      { key: 'C', name: 'Грудь и трицепс', scope: ['chest', 'triceps', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['hpush'], t: 'Жим' },
         { pats: ['hpush'], t: 'Жим' },
         { pats: ['chest_iso'], t: 'Грудь' },
@@ -524,7 +524,7 @@ var D = (function () {
         { pats: ['triceps'], t: 'Трицепс' },
         { pats: ['core'], t: 'Пресс' }
       ] },
-      { key: 'D', name: 'Плечи и трапеции', scope: ['shoulders', 'traps', 'abs'], cap: 3, maxEx: 8, slots: [
+      { key: 'D', name: 'Плечи и трапеции', scope: ['shoulders', 'traps', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['vpush'], t: 'Жим' },
         { pats: ['vpush'], t: 'Жим' },
         { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
@@ -664,9 +664,319 @@ var D = (function () {
     cut: { t: 'Сушка', short: 'Сушка', d: 'Как рельеф: 3×12–15, полный отдых, тяжёлая база. Жир — дефицит и ходьба.' }
   };
 
+  /* Центральные параметры адаптивной методики (v.1.04).
+     Все пороги прогрессии, стагнации, усталости, разгрузки и блока живут здесь,
+     а не размазаны по UI. Движок детерминирован: случайность не используется. */
+  var METHOD = {
+    version: 1,
+    /* Пять кнопок целей: cut — снижение жира с сохранением мышц (силовая как на рельефе). */
+    goals: {
+      mass:     { label: 'Гипертрофия', rirRange: [1, 3] },
+      strength: { label: 'Сила', rirRange: [2, 3] },
+      relief:   { label: 'Рельеф', rirRange: [1, 2] },
+      cut:      { label: 'Снижение жира с сохранением мышц', rirRange: [1, 2] },
+      maintain: { label: 'Общая физическая форма', rirRange: [2, 3] }
+    },
+    volume: {
+      windowsDays: 7,
+      /* коэффициенты участия мышц: основная = 1, косвенные 0.25–0.6 (как в плане) */
+      patAff: {
+        squat: { quads: 1, glutes: 0.4, ham: 0.25 },
+        lunge: { quads: 1, glutes: 0.4, ham: 0.25 },
+        hpush: { chest: 1, shoulders: 0.25, triceps: 0.5 },
+        vpush: { shoulders: 1, triceps: 0.5 },
+        hpull: { back: 1, biceps: 0.5 },
+        vpull: { back: 1, biceps: 0.5 },
+        rear_delt: { shoulders: 1, back: 0.25 },
+        lat_iso: { back: 1 },
+        core: { abs: 1 }
+      },
+      hingeGlute: { glutes: 1, ham: 0.4, back: 0.25 },
+      hingeHam: { ham: 1, glutes: 0.6, back: 0.4 }
+    },
+    progression: {
+      maxWeightLog: 40,
+      bodyweightUsesRepsOnly: true
+    },
+    analysis: {
+      possibleStallSessions: 3,   /* 3 сопоставимых без прогресса — наблюдение, не стагнация */
+      minSessionsForStall: 4,     /* вероятный стагн — не раньше 4 сопоставимых сессий */
+      declineWindow: 3,
+      loadTolerancePct: 3,        /* рабочий вес в пределах 3% — сопоставимая нагрузка */
+      e1rmDiv: 30                 /* e1RM = w * (1 + r/30), для своего веса — повторения */
+    },
+    fatigue: {
+      windowSessions: 6,
+      hardFeelPoints: 2,          /* одна «тяжёлая» тренировка = 2 балла нагрузки усталости */
+      missedSetPoints: 1,         /* невыполненный плановый подход = 1 балл (при ухудшении) */
+      repDropPoints: 2,           /* падение повторений на 2+ при сопоставимом весе = 2 балла */
+      lowRirPoints: 1,            /* RIR ниже цели = 1 балл */
+      recommendScore: 4,          /* с какого счёта рекомендуем разгрузку (не приказываем) */
+      postponeDays: 5,            /* «Отложить» — тихо минимум столько дней */
+      postponeWorkouts: 2         /* …и минимум столько новых тренировок */
+    },
+    deload: {
+      cutPct: 40,                 /* срез подходов 30–50%, по умолчанию 40% */
+      cutPctMin: 30,
+      cutPctMax: 50,
+      minSets: 1,
+      minRir: 3,                  /* в разгрузке уводим RIR подальше от отказа */
+      durationDays: 7
+    },
+    block: {
+      minWeeks: 4,                /* стабильный блок 4–6 недель */
+      maxWeeks: 6,
+      reviewMinWeeks: 4,          /* обзор не раньше 4 недель */
+      reviewMinSessions: 8,       /* и только при достаточном числе тренировок в блоке */
+      reviewLateWeeks: 6,         /* после 6 недель — предложить разобрать блок, всё ещё мягко */
+      reviewLateMinSessions: 4,
+      snoozeDays: 7               /* «Оставить как есть» прячет карточку на неделю */
+    },
+    settings: {
+      rirEnabled: true,
+      rirMode: 'minimal',         /* 'minimal' — RIR упражнения, 'extended' — RIR каждого подхода */
+      feelEnabled: true
+    }
+  };
+
+
+  /* RP-ядро (v.1.06): приоритеты RP 70% / Helms 20% / Тимко и legacy 10% — это приоритет
+     при конфликте правил, а не доля эффективности. Цифры MV/MEV/MAV/MRV — из гайдов Майка. */
+  METHOD.rp = {
+    version: 1,
+    rulesVersion: 'rp-1.06',
+    priorities: { rp: 70, helms: 20, other: 10 },
+    repRanges: { bands: [[5, 10], [10, 20], [20, 30]], mainBand: 1, mainShare: 0.5, workWeightPct: [30, 85], workReps: [5, 30] },
+    rirWaves: {
+      beginner: [4, 3, 3, 2, 2, 2, 3, 3],
+      intermediate: [4, 3, 2, 1],
+      advanced: [3, 2, 2, 1, 1, 0]
+    },
+    steps: { barbellKgPerWeek: 2.5, dumbbellEveryWeeks: 2, returnRirWeek1: [4, 5], returnSetsRange: [1, 3] },
+    levels: {
+      beginner:     { label: 'Новичок',     startFraction: 0.25, rirStart: 4, rirEnd: 2, itemRirFloor: 2, mesoWeeks: [6, 8], sessionMin: 50, sessionMax: 75, setCapScale: 0.8, mrvShare: 0.45, itRirCap: 2 },
+      intermediate: { label: 'Средний',     startFraction: 0.4,  rirStart: 3, rirEnd: 1, itemRirFloor: 1, mesoWeeks: [4, 7], sessionMin: 50, sessionMax: 90, setCapScale: 1,   mrvShare: 0.65 },
+      advanced:     { label: 'Продвинутый', startFraction: 0.5,  rirStart: 3, rirEnd: 0, itemRirFloor: 0, mesoWeeks: [3, 6], sessionMin: 50, sessionMax: 90, setCapScale: 1.1, mrvShare: 0.75 }
+    },
+    landmarks: {
+      directOnly: true, weightLoPct: 30, weightHiPct: 85, rirLo: 0, rirHi: 4,
+      mrvIsTarget: false, autoVolumeGrowth: false, confidenceMinMesocycles: 2,
+      selfCheckText: 'Самопроверка MEV (не диагноз): памп, ощущение работы мышцы и лёгкая крепатура суммарно 0–6 баллов: 0–1 — ниже MEV, 2–4 — около MEV, 5–6 — уже выше MEV. Ориентир для наблюдения, а не для авто-добавления подходов.',
+      localMrvText: 'Локальный MRV мышцы (протокол проверки порога): если в сопоставимом весе регулярно падают повторы и растёт усталость — сначала снизьте число подходов примерно вдвое (до ½ подходов), затем повторы до ~½, затем вес до ½. Когда острота спадёт — поднимайтесь к середине между стартовым и достигнутым весом при запасе примерно 2 повтора (RIR ≈ 2).',
+      systemicMrvText: 'Системный MRV — не одна мышца: одновременно несколько мышц на локальном MRV плюс признаки общего истощения (болезни/частые недомогания, ухудшение сна, снижение аппетита). Разгрузка начинается от сигналов восстановления, а не по календарю.'
+    },
+    signals: { underSessionsMin: 2, stallSessionsMin: 4, possibleStallSessions: 3, breakDays: 14, maxFactorsPerDecision: 2, mesoRefineMinCycles: 2 },
+    adaptation: { underSessionsMin: 2, stallSessionsMin: 4, possibleStallSessions: 3, breakDays: 14, maxFactorsPerDecision: 2, mesoRefineMinCycles: 2 },
+    logs: { adaptMax: 300, planHistoryMax: 40, painLogMax: 300, mesocyclesMax: 24, deloadRecheckDays: 7 },
+    auto: {
+      defaultMode: 'recommend',
+      modes: ['recommend', 'auto', 'manual'],
+      /* increase_weight / increase_reps разрешены ТОЛЬКО при подтверждённой двойной прогрессии,
+         autoSafe=true, хорошем восстановлении и шаге не больше D.STEP; объём авто-не растёт. */
+      allowedActions: ['hold_weight', 'increase_weight', 'increase_reps', 'backoff_weight', 'reduce_volume', 'reduce_intensity', 'reduce_load', 'swap_pain_exercise', 'start_deload', 'no_change', 'manual_weight_respect', 'return_from_break', 'equipment_adjust'],
+      neverAuto: ['increase_volume', 'add_sets', 'auto_mrv_target', 'replace_anchor_on_stall', 'ignore_pain', 'deload_by_calendar_only', 'overwrite_manual_weight'],
+      appliedFlag: 'appliedAutomatically'
+    },
+    recovery: {
+      insufficientScore: 3, insufficientSignals: 2, decliningMinSessions: 4,
+      krepaturaRequired: false, singleMetricDecision: false, painSeparate: true,
+      states: {
+        good:         { code: 'good',         label: 'Переносится хорошо',                        actions: ['Сохранять текущую схему', 'Объём автоматически не повышать', 'Продолжать отслеживать сон, питание и ощущения'] },
+        normal:       { code: 'normal',       label: 'Переносится нормально',                      actions: ['Сохранять текущий объём и интенсивность', 'Объём автоматически не повышать', 'Следить за сном и регулярностью'] },
+        insufficient: { code: 'insufficient', label: 'Признаки недостаточного восстановления',     actions: ['Вес и объём не повышать', 'Рассмотреть снижение подходов на 20–30% или веса на 5–10%, либо запас +1–2 повтора', 'Проверить сон и питание', 'При серии сигналов — рассмотреть разгрузку (start_deload)'] },
+        declining:    { code: 'declining',    label: 'Устойчивое ухудшение результатов',           actions: ['Вес и объём не повышать', 'Рекомендовать разгрузку (start_deload)', 'Не переписывать программу в случайный сплит — разобрать восстановление и факторы'] }
+      },
+      scenarioLabels: { A: 'Сценарий А', B: 'Сценарий Б', V: 'Сценарий В', G: 'Сценарий Г' }
+    },
+    recoveryScenarioLabels: { A: 'Сценарий А', B: 'Сценарий Б', V: 'Сценарий В', G: 'Сценарий Г' },
+    scenarioLabels: { A: 'Сценарий А', B: 'Сценарий Б', V: 'Сценарий В', G: 'Сценарий Г' },
+    troles: {
+      compound_base:       { label: 'Базовое многосуставное',                 why: 'Основной драйвер прогрессии силы и мышечного объёма в начале тренировки.', repHint: '5–10 / 10–20', rirHint: '2–3 в начале блока, 1–2 к концу' },
+      secondary_compound:  { label: 'Многосуставное в тренажёре',             why: 'Стабильная траектория снижает затраты на стабилизацию — проще дозировать усилие.', repHint: '8–15', rirHint: '1–3' },
+      isolation_single:    { label: 'Изоляция односуставная целевая',         why: 'Точечная дозировка целевой мышцы с малым системным утомлением.', repHint: '10–20 / 20–30', rirHint: '1–2 (до 0–1 в последней неделе у средних/продвинутых)' },
+      isolation_multi:     { label: 'Изоляция многофункциональной группы',    why: 'Небольшие мышечные группы и зоны дельт/трапеций хорошо отвечают на умеренно-высокие повторы и частоту.', repHint: '10–20 / 15–30', rirHint: '1–2' },
+      lengthened_bias:     { label: 'Акцент на растянутой позиции',           why: 'Нагрузка в растянутой позиции — сильный стимул гипертрофии; дозируется аккуратно из-за микроповреждений.', repHint: '8–15', rirHint: '2–3, без частого отказа' },
+      shortened_bias:      { label: 'Акцент на сокращённой позиции',          why: 'Пиковое сокращение и хорошая связь с мышцей при мягкой нагрузке на суставы в растянутой точке.', repHint: '12–20', rirHint: '1–2' },
+      stability_core:      { label: 'Стабильность и кор',                     why: 'Кор работает на стабилизацию; не ставится перед тяжёлой базой.', repHint: '10–20 или время под нагрузкой', rirHint: '2–3' },
+      high_rep_pump:       { label: 'Высокоповторный памп/добор',             why: 'Метаболический стресс и памп без большой суставной и нервной нагрузки.', repHint: '20–30', rirHint: '1–2 (ближе к концу — 0–1 при переносимости)' }
+    },
+    troleOrder: ['compound_base', 'secondary_compound', 'isolation_single', 'isolation_multi', 'lengthened_bias', 'shortened_bias', 'stability_core', 'high_rep_pump'],
+    troleRules: {
+      lengthenedIds: ['incline_curl', 'db_fly_incline', 'db_fly'],
+      shortenedIds: ['pec_deck', 'conc_curl', 'kickback'],
+      multiPats: ['delt_iso', 'rear_delt', 'traps', 'calves', 'quad_iso'],
+      multiEqPats: []
+    },
+    splits5: [
+      { key: 'A', name: 'Грудь и трицепс', scope: ['chest', 'triceps', 'abs'], cap: 5, maxEx: 8, slots: [
+        { pats: ['hpush'], t: 'Жим (база)' }, { pats: ['hpush'], t: 'Жим' },
+        { pats: ['hpush', 'chest_iso'], t: 'Грудь' }, { pats: ['chest_iso'], t: 'Грудь (добор)' },
+        { pats: ['triceps'], t: 'Трицепс' }, { pats: ['triceps'], t: 'Трицепс' },
+        { pats: ['triceps'], t: 'Трицепс (добор)' }, { pats: ['core'], t: 'Пресс' }
+      ] },
+      { key: 'B', name: 'Спина и бицепс', scope: ['back', 'biceps', 'traps', 'abs'], cap: 5, maxEx: 8, slots: [
+        { pats: ['hpull', 'vpull'], t: 'Тяга (база)' }, { pats: ['hpull', 'vpull'], t: 'Тяга' },
+        { pats: ['hpull', 'vpull', 'lat_iso'], t: 'Спина' }, { pats: ['traps'], t: 'Трапеции' },
+        { pats: ['biceps'], t: 'Бицепс' }, { pats: ['biceps'], t: 'Бицепс' },
+        { pats: ['biceps'], t: 'Бицепс (добор)' }, { pats: ['core'], t: 'Пресс' }
+      ] },
+      { key: 'C', name: 'Ноги и икры', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], cap: 5, maxEx: 8, slots: [
+        { pats: ['squat', 'lunge'], t: 'Приседание / выпад' }, { pats: ['squat', 'lunge'], t: 'Квадрицепс база' },
+        { pats: ['hinge', 'ham_iso'], t: 'Бицепс бедра' }, { pats: ['ham_iso'], t: 'Бицепс бедра (изоляция)' },
+        { pats: ['glute_iso'], t: 'Ягодицы' }, { pats: ['quad_iso'], t: 'Квадрицепс (изоляция)' },
+        { pats: ['calves'], t: 'Икры' }, { pats: ['core'], t: 'Пресс' }
+      ] },
+      { key: 'D', name: 'Плечи и трапеции', scope: ['shoulders', 'traps', 'abs'], cap: 5, maxEx: 8, slots: [
+        { pats: ['vpush'], t: 'Жим стоя/сидя (база)' }, { pats: ['vpush'], t: 'Жим на плечи' },
+        { pats: ['delt_iso'], t: 'Средняя дельта' }, { pats: ['delt_iso'], t: 'Средняя дельта (2)' },
+        { pats: ['rear_delt', 'delt_iso'], t: 'Задняя дельта' }, { pats: ['rear_delt', 'delt_iso'], t: 'Задняя дельта (2)' },
+        { pats: ['traps'], t: 'Трапеции' }, { pats: ['core'], t: 'Пресс' }
+      ] },
+      { key: 'E', name: 'Руки и пресс', scope: ['biceps', 'triceps', 'abs', 'calves'], cap: 3, maxEx: 8, slots: [
+        { pats: ['biceps'], t: 'Бицепс' }, { pats: ['biceps'], t: 'Бицепс (2)' }, { pats: ['biceps'], t: 'Бицепс (3)' },
+        { pats: ['triceps'], t: 'Трицепс' }, { pats: ['triceps'], t: 'Трицепс (2)' }, { pats: ['triceps'], t: 'Трицепс (3)' },
+        { pats: ['calves'], t: 'Икры' }, { pats: ['core'], t: 'Пресс' }
+      ] }
+    ],
+    sources: []
+  };
+
+  (function () {
+    var RP_ART = 'https://rpstrength.com/blogs/articles/';
+    var src = [];
+    function add(id, url, author, kind, note) { src.push({ id: id, url: url, author: author, kind: kind, note: note || '' }); }
+
+    var mikeMuscles = [
+      ['chest-hypertrophy-training-tips', 'Dr. Mike Israetel and RP Strength'],
+      ['back-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['quad-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['glute-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['hamstring-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['side-delt-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['front-delt-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['rear-delt-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['bicep-hypertrophy-training-tips', 'Dr. Mike Israetel and RP Strength'],
+      ['triceps-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['calf-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['trap-hypertrophy-training-tips', 'Dr. Mike Israetel'],
+      ['ab-hypertrophy-training-tips', 'Dr. Mike Israetel']
+    ];
+    mikeMuscles.forEach(function (m) {
+      add('guide-' + m[0], RP_ART + m[0], m[1], 'mike', 'Гайд по мышце RP Strength (авторство по JSON-LD): MV/MEV/MAV/MRV, частота, повторы, разгрузка.');
+    });
+
+    [
+      ['training-volume-landmarks-muscle-growth', 'Dr. Mike Israetel'],
+      ['progressing-for-hypertrophy', 'Dr. Mike Israetel'],
+      ['complete-hypertrophy-training-guide', 'Dr. Mike Israetel'],
+      ['in-defense-of-set-increases-within-the-hypertrophy-mesocycle', 'Dr. Mike Israetel'],
+      ['gym-return-guide', 'Dr. Mike Israetel']
+    ].forEach(function (m) {
+      add(m[0], RP_ART + m[0], m[1], 'mike', 'Статья/гайд Dr. Mike Israetel (JSON-LD author).');
+    });
+    add('dr-mike-israetel-compilation', RP_ART + 'dr-mike-israetel-compilation', 'посты Майка в компиляции Nick Shaw', 'mike', 'Компиляция постов Майка Исраэтела; сборник оформлен Nick Shaw.');
+
+    add('book-spht', '', 'Israetel M., et al.', 'book', 'Книга Scientific Principles of Hypertrophy Training (Israetel et al.): 6 принципов тренировки. Номера страниц и дословные цитаты не выдумываются.');
+
+    add('video-beginners-intermediates-advanced',
+      'https://rpstrength.com/blogs/videos/how-beginners-intermediates-advanced-lifters-should-train-differently',
+      'гайд RP Strength', 'rp_guide',
+      'Материал от 16.04.2026: видимого byline в тексте нет (в JSON-LD указан Hotan Mazrouee, canonical с «-and-»). YouTube-видео канала @RenaissancePeriodization напрямую не транскрибировались.');
+    add('yt-rp-channel', 'https://www.youtube.com/@RenaissancePeriodization', 'RP Strength (YouTube)', 'rp_guide', 'Официальный канал RP Strength; отдельные видео напрямую не транскрибировались.');
+
+    add('rp-example-beginner-home', RP_ART + 'beginner-at-home-training-program', 'Dr. Mel Davis, PhD [@regressive_underload on Instagram]', 'rp_example', 'пример программы RP, не предписание новичку');
+    add('rp-example-thor', 'https://rpstrength.com/blogs/video-guides/transform-your-body-like-thor-full-scientific-workout-plan', 'Hotan Mazrouee', 'rp_example', 'пример программы RP, не предписание новичку');
+    add('rp-example-split', 'https://rpstrength.com/blogs/video-guides/how-to-build-a-training-split-that-actually-works', 'Hotan Mazrouee', 'rp_example', 'пример программы RP, не предписание новичку');
+
+    add('hc-exercise-swap', 'https://help.rpstrength.com/hc/en-us/articles/44224213235479', 'RP Strength Help Center', 'rp_guide', '4 критерия замены упражнения и боль как безусловный повод для замены.');
+    add('hc-back-session-mav', 'https://help.rpstrength.com/hc/en-us/articles/32433434201879', 'RP Strength Help Center', 'rp_guide', 'Сессионный MAV спины 4–12 и недельный MRV спины в зависимости от частоты (~20 при 2, ~25 при 3, ~30 при 4, до ~35 при 5–6 днях).');
+
+    add('autoregulation-101', RP_ART + 'autoregulation-101', 'Trevor Fullbright', 'rp_other', 'Не Майк: автор по JSON-LD Trevor Fullbright.');
+    add('return-to-gym-guide', RP_ART + 'return-to-gym-guide', 'Trevor Fullbright', 'rp_other', 'Не Майк: Trevor Fullbright. Не путать с gym-return-guide Майка.');
+    add('your-training-split-doesn-t-matter', RP_ART + 'your-training-split-doesn-t-matter', 'Trevor Fullbright', 'rp_other', 'Не Майк: Trevor Fullbright.');
+    add('20-min-workout', 'https://rpstrength.com/blogs/video-guides/time-efficient-workouts-science-backed-20-minute-plan', 'Hotan Mazrouee', 'rp_other', 'Не Майк: Hotan Mazrouee (канонический URL video-guides).');
+    add('how-hard-are-you-really-training', RP_ART + 'how-hard-are-you-really-training', 'Nick Harden', 'rp_other', 'Не Майк: Nick Harden.');
+    add('many-days-train-per-week', RP_ART + 'many-days-train-per-week', 'Tiago Vasconcelos', 'rp_other', 'Не Майк: Tiago Vasconcelos (в JSON-LD «Tiago Vasconcelos, RP Research Editor»).');
+    add('when-should-you-switch-exercises', RP_ART + 'when-should-you-switch-exercises', 'Trevor Fullbright', 'rp_other', 'Не Майк: автор по JSON-LD Trevor Fullbright.');
+    add('training-fat-loss-vs-muscle-gain', RP_ART + 'training-fat-loss-vs-muscle-gain', 'Trevor Fullbright', 'rp_other', 'Не Майк: автор по JSON-LD Trevor Fullbright.');
+    add('intensity-techniques-for-maximum-mass', RP_ART + 'intensity-techniques-for-maximum-mass', 'Trevor Fullbright', 'rp_other', 'Не Майк: автор по JSON-LD Trevor Fullbright.');
+
+    add('helms-2020-autoreg', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7706636/', 'Helms ER et al.', 'helms', 'Helms ER et al. (2020), DOI 10.2478/hukin-2020-0011: авторегуляция RPE/RIR. Конверсия RPE↔RIR (10−RPE) расширяет шкалу Zourdos (6–10) до 0–10 — инженерное допущение.');
+    add('book-helms-pyramid', '', 'Helms E., Morgan A., Greystar C.', 'book', 'Книга The Muscle and Strength Pyramid: Training (Helms et al.). Сайт muscleandstrengthpyramids.com вернул 403 при проверке — как прочитанный веб-источник не цитируется; 3dmusclejourney.com также дал 403 и не цитируется как прочитанный.');
+
+    var timkoPaths = [
+      '/metodiki_obhcie/sostavit_programmy_trenirovok.php',
+      '/metodiki_obhcie/trenirovki_massa.php',
+      '/metodiki_obhcie/poriadok_upragnenii.php',
+      '/metodiki_obhcie/kolichestvo_upragneniy.php',
+      '/metodiki_obhcie/otdih_megdy_podhodami.php',
+      '/fiziologua/kolichestvo_trenerovok.php',
+      '/fiziologua/kak_chasto_trenirovatsia.php',
+      '/fiziologua/izmenenie_vesa_snariadov.php',
+      '/fiziologua/trenirovochniy_plan.php',
+      '/metodiki_obhcie/meniat_programmu_trenirovok.php',
+      '/metodiki_obhcie/periodizacia.php',
+      '/metodiki_obhcie/razdelnii_metod.php',
+      '/metodiki_obhcie/kak_podobrat_ves.php'
+    ];
+    timkoPaths.forEach(function (p, i) {
+      add('timko-' + (i + 1), 'https://tvoytrener.com' + p, 'Тимко / tvoytrener.com', 'timko', 'Методика Ильи Тимко (legacy-слой 10%): частота >=1, сплиты 2/3/4 дня, порядок упражнений. При конфликте уступает RP.');
+    });
+    METHOD.rp.sources = src;
+  })();
+
+  /* Таблицы объёма RP по мышцам (из гайдов Майка; '+' в верхней границе отражён в note). */
+  (function () {
+    var RP_ART = 'https://rpstrength.com/blogs/articles/';
+    function sessMav(mav, freq) {
+      return [Math.max(2, Math.round(mav[0] / freq[0] * 2)), Math.max(4, Math.round(mav[1] / freq[0] * 1.5))];
+    }
+    function plusNote(hi) { return 'верхняя граница в источнике указана как ' + hi + '+'; }
+    function mk(label, sourceGroup, slug, mv, mev, mav, mrv, mavP, mrvP, freq, extraNote, customSessionMav, plusHi, noPlus) {
+      var sm = customSessionMav || sessMav(mav, freq);
+      var notes = [];
+      if (plusHi) notes.push(plusNote(plusHi)); else if (!noPlus) notes.push(plusNote(mrv[1]));
+      if (customSessionMav) notes.push('сессионный MAV ' + sm[0] + '–' + sm[1] + ' — из Help Center RP');
+      else notes.push('sessionMav ' + sm[0] + '–' + sm[1] + ' — инженерная оценка по недельному MAV и частоте');
+      if (extraNote) notes.push(extraNote);
+      return {
+        label: label, sourceGroup: sourceGroup,
+        mv: mv, mev: mev, mav: mav, mrv: mrv, mavP: mavP, mrvP: mrvP,
+        sessionMav: sm, freq: freq,
+        url: RP_ART + slug,
+        note: notes.join('. ') + '.'
+      };
+    }
+    METHOD.rp.muscles = {
+      chest: mk('Грудь', 'chest', 'chest-hypertrophy-training-tips', [2, 4], [4, 6], [6, 16], [16, 24], [16, 24], [24, 32], [2, 4], 'Старт новичка ближе к MV/MEV; подходы жима частично грузят трицепс и переднюю дельту косвенно.', null, 32),
+      back: mk('Спина', 'back', 'back-hypertrophy-training-tips', [2, 6], [6, 8], [8, 20], [20, 26], [20, 26], [26, 34], [2, 4], 'MRV по частоте (Help Center RP): ~20 при 2 тренировках/нед, ~25 при 3, ~30 при 4 и до ~35 при 5–6 днях. Подтягивания/тяги косвенно грузят бицепс.', [4, 12], 34),
+      quads: mk('Квадрицепс', 'quads', 'quad-hypertrophy-training-tips', [2, 4], [4, 6], [6, 14], [14, 18], [10, 18], [18, 24], [2, 5], 'Приседания и выпады нагружают также ягодицы.', null, 24),
+      glutes: mk('Ягодицы', 'glutes', 'glute-hypertrophy-training-tips', [2, 6], [6, 8], [8, 24], [24, 30], [24, 30], [30, 40], [2, 5], 'Ягодичные получают косвенную нагрузку в приседаниях, выпадах и тягах.', null, 40),
+      ham: mk('Бицепс бедра', 'hamstrings', 'hamstring-hypertrophy-training-tips', [0, 2], [2, 4], [2, 8], [8, 14], [8, 14], [14, 20], [2, 3], 'В источнике верхний предел MRV указан как 20 без «+». Сгибания и наклоны учитываются как прямая работа на ham.', null, 0, true),
+      shoulders: mk('Плечи (средняя дельта)', 'side delts', 'side-delt-hypertrophy-training-tips', [2, 6], [6, 8], [8, 24], [24, 30], [24, 30], [30, 40], [3, 6], 'Гайд side delts описывает преимущественно среднюю дельту: передняя дельта уже получает много работы в жимах (её MV/MEV близки к 0–2), задняя дельта — в тягах. Учитывать раздельно.', null, 40),
+      biceps: mk('Бицепс', 'biceps', 'bicep-hypertrophy-training-tips', [6, 8], [8, 10], [14, 20], [20, 26], [20, 26], [26, 35], [3, 6], 'Бицепс дополнительно работает в тягах. В источнике верхняя граница 35 без «+».', null, 0, true),
+      triceps: mk('Трицепс', 'triceps', 'triceps-hypertrophy-training-tips', [0, 4], [4, 6], [6, 16], [16, 20], [16, 20], [20, 26], [2, 4], 'Трицепс получает значительную косвенную нагрузку в жимах лёжа, под углом и стоя — прямые подходы не должны механически дублировать весь объём жимов.', null, 26),
+      calves: mk('Икры', 'calves', 'calf-hypertrophy-training-tips', [2, 4], [4, 6], [6, 16], [16, 24], [16, 24], [24, 32], [3, 6], 'Высокая частота и полная амплитуда с паузой в растянутой точке.', null, 32),
+      traps: mk('Трапеции', 'traps', 'trap-hypertrophy-training-tips', [0, 4], [0, 4], [4, 12], [12, 20], [16, 24], [24, 32], [2, 4], 'Трапеции получают косвенную нагрузку в тягах и шрагах; прямые подходы не обязаны быть большими.', null, 32),
+      abs: mk('Пресс', 'abs', 'ab-hypertrophy-training-tips', [0, 4], [0, 4], [4, 12], [12, 20], [16, 24], [24, 32], [3, 6], 'Прямая работа на пресс дозируется отдельно от косвенной стабилизации в базе.', null, 32)
+    };
+    METHOD.rp.muscles.shoulders.deltDetail = {
+      front: {
+        mv: [0, 2], mev: [0, 2], mav: [4, 8], mrv: [8, 12], mavP: [12, 16], mrvP: [16, 20], freq: [2, 3],
+        url: RP_ART + 'front-delt-hypertrophy-training-tips',
+        note: 'Передняя дельта получает много косвенной работы в жимах: прямые подходы часто не нужны или минимальны. ' + plusNote(20) + '.'
+      },
+      rear: {
+        mv: [0, 4], mev: [0, 4], mav: [4, 12], mrv: [12, 20], mavP: [24, 30], mrvP: [30, 40], freq: [3, 6],
+        url: RP_ART + 'rear-delt-hypertrophy-training-tips',
+        note: 'Задняя дельта работает в тягах к лицу/груди и разведениях; частота 3–6. ' + plusNote(40) + '.'
+      }
+    };
+  })();
+
   /* Видимая версия в шапке. Каждая правка поднимает её на 0.01:
      v.1 → v.1.01 → … → v.1.10 → v.2 → v.2.01 и так далее. */
-  var VERSION = 'v.1.03';
+  var VERSION = 'v.1.06';
 
   function nextVersion(v) {
     var m = /^v\.(\d+)(?:\.(\d+))?$/.exec(v || '');
@@ -689,6 +999,6 @@ var D = (function () {
     SPLITS: SPLITS,
     BUILD_GROUPS: BUILD_GROUPS, GROUP_PATS: GROUP_PATS,
     VERSION: VERSION, nextVersion: nextVersion,
-    GOALS: GOALS, RULES: RULES, STEP: STEP, DEFAULT_W: DEFAULT_W
+    GOALS: GOALS, RULES: RULES, METHOD: METHOD, STEP: STEP, DEFAULT_W: DEFAULT_W
   };
 })();

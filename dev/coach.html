@@ -1,0 +1,925 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>coach</title>
+<link rel="stylesheet" href="../app.css">
+<style>
+  html, body { margin: 0; background: #111; color: #eee; font: 13px/1.4 system-ui, sans-serif; }
+  pre { padding: 14px; white-space: pre-wrap; color: #9f9; font-size: 12px; }
+  iframe { display: block; border: 0; margin: 4px 0; background: #000; }
+</style>
+<script>
+  window.__origLS = localStorage.getItem('disciplina.v1');
+  window.__origCorrupt = {};
+  for (var i = localStorage.length - 1; i >= 0; i--) {
+    var k = localStorage.key(i);
+    if (k && k.indexOf('disciplina.v1.corrupt.') === 0) {
+      window.__origCorrupt[k] = localStorage.getItem(k);
+      localStorage.removeItem(k);
+    }
+  }
+  localStorage.removeItem('disciplina.v1');
+</script>
+</head>
+<body>
+<div id="app" class="app"></div>
+<pre id="out"></pre>
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../app.js"></script>
+<script src="../ui.js"></script>
+<script>
+(function () {
+  var D = window.D, DSE = window.DSE, DS = window.DS, S = DS.S, UI = DS.UI;
+  var DAY_MS = 86400000, NOW = 1767225600000;
+  var log = [];
+  var iframes = [];
+  var realRandom = Math.random, randomCalls = 0;
+  var realConfirm = window.confirm, confirmCalls = 0;
+
+  Math.random = function () { randomCalls++; return realRandom.apply(Math, arguments); };
+  window.confirm = function () { confirmCalls++; return false; };
+
+  function ck(name, cond, extra) {
+    log.push((cond ? 'OK   ' : 'FAIL ') + name + (extra !== undefined ? ' :: ' + extra : ''));
+  }
+  function qa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function base() {
+    S.selected = D.EXERCISES.map(function (e) { return e.id; });
+    S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+    S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
+    S.daysPerWeek = 3; S.goal = 'mass'; S.level = null; S.pain = [];
+    S.settings = { rirEnabled: true, rirMode: 'minimal', feelEnabled: true, autoMode: 'recommend' };
+    S.history = []; S.weights = {}; S.progress = {}; S.active = null;
+    S.adaptLog = []; S.adaptPending = []; S.planHistory = []; S.painLog = [];
+    S.mesocycles = []; S.landmarks = {}; S.recovery = null; S.priorities = [];
+    S.profile = { experience: null, regularity: null, daysPerWeek: 3, goal: 'mass', volumeTolerance: 'normal', strength: '', limitations: '', sessionMinutes: 75, history: '' };
+    if (UI) { UI.summary = null; UI.pendingFeel = null; UI.dayKey = null; }
+  }
+
+  function mkH(id, ts, feel, rec, entries) { return { id: id, ts: ts, dayKey: 'A', feel: feel, recovery: rec, entries: entries }; }
+  function goodE() {
+    return [{ exId: 'bench', plannedSets: 3, doneSets: 3, targetRir: 2, lo: 6, hi: 12, sets: [{ w: 50, r: 10, rir: 2 }, { w: 50, r: 10, rir: 2 }, { w: 50, r: 10, rir: 2 }] }];
+  }
+  function fatH(nTotal, nSig) {
+    var out = [];
+    for (var i = 0; i < nTotal; i++) {
+      var bad = i < nSig;
+      out.push({
+        id: 'f' + i, ts: NOW - (i + 1) * DAY_MS, feel: bad ? 'hard' : 'normal', recovery: bad ? 2 : 5,
+        entries: [{ exId: 'bench', plannedSets: 4, targetRir: 3, lo: 6, hi: 12,
+          sets: bad ? [{ w: 50, r: 5, rir: 0 }, { w: 50, r: 5, rir: 0 }, { w: 50, r: 5, rir: 0 }] : [{ w: 50, r: 10, rir: 3 }, { w: 50, r: 10, rir: 3 }, { w: 50, r: 10, rir: 3 }] }]
+      });
+    }
+    return out;
+  }
+  function exHist(rowsArr, meta) {
+    return rowsArr.map(function (wr, i) {
+      return {
+        id: 'h' + i, ts: NOW - (i + 1) * 2 * DAY_MS, feel: (meta && meta.feel) || 'normal',
+        recovery: (meta && meta.recovery) !== undefined ? meta.recovery : 5,
+        entries: [{ exId: 'bench', lo: 6, hi: 12, targetRir: (meta && meta.targetRir) || 2, plannedSets: wr.ps || 3,
+          sets: wr.s.map(function (x) { return { w: x[0], r: x[1], rir: x[2] }; }) }]
+      };
+    });
+  }
+  function benchInPlan() {
+    base(); DS.generateProgram({ fresh: true });
+    var d0 = S.program.days[0];
+    if (!d0.items.some(function (it) { return it.exId === 'bench'; })) {
+      d0.items[0].exId = 'bench'; d0.items[0].sets = 3; d0.items[0].lo = 6; d0.items[0].hi = 12; d0.items[0].rir = 2; d0.items[0].role = 'base'; d0.items[0].anchor = false;
+    }
+    S.weights.bench = { w: 50, r: 10 };
+  }
+
+  async function iframeRun(query, seedObj, rawString, fn, width) {
+    return new Promise(function (resolve) {
+      var KEY = 'disciplina.v1';
+      localStorage.removeItem(KEY);
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k);
+      }
+      if (rawString !== undefined && rawString !== null) localStorage.setItem(KEY, rawString);
+      else if (seedObj) localStorage.setItem(KEY, JSON.stringify(seedObj));
+
+      var fr = document.createElement('iframe');
+      fr.style.width = (width || 390) + 'px';
+      fr.style.height = '900px';
+      fr.style.border = '0';
+      fr.src = '../index.html?' + query;
+      iframes.push(fr);
+      var done = false;
+      function finish(err) {
+        if (done) return;
+        done = true;
+        try {
+          if (fr.parentNode) fr.parentNode.removeChild(fr);
+          var idx = iframes.indexOf(fr);
+          if (idx !== -1) iframes.splice(idx, 1);
+        } catch (e) {}
+        localStorage.removeItem(KEY);
+        for (var j = localStorage.length - 1; j >= 0; j--) {
+          var k2 = localStorage.key(j);
+          if (k2 && k2.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k2);
+        }
+        if (err) { ck('iframe ' + query + ': исключение', false, String(err && err.stack || err)); resolve(); }
+        else resolve();
+      }
+      fr.onload = function () {
+        setTimeout(function () {
+          try {
+            var w = fr.contentWindow;
+            if (!w || !w.DS) { finish('нет window.DS после onload'); return; }
+            fn(w, w.DS, w.DS.S, w.document, function (name, cond, extra) { ck(name, cond, extra); });
+            finish();
+          } catch (e) { finish(e); }
+        }, 30);
+      };
+      document.body.appendChild(fr);
+      setTimeout(function () { if (!done) finish('таймаут загрузки iframe'); }, 12000);
+    });
+  }
+
+  function overflowInfo(doc) {
+    var de = doc.documentElement;
+    if (de.scrollWidth <= de.clientWidth + 1) return '';
+    var vw = de.clientWidth, bad = [];
+    doc.querySelectorAll('.app *').forEach(function (el) {
+      if (el.closest('.chips') || el.closest('.sheet-b')) return;
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > vw + 1) bad.push((el.className || el.tagName) + ' r=' + Math.round(r.right));
+    });
+    return 'scrollW=' + de.scrollWidth + ' clientW=' + de.clientWidth + ' :: ' + bad.slice(0, 5).join(' | ');
+  }
+  function smallButtons(doc) {
+    var small = [];
+    doc.querySelectorAll('button').forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.height < 36) {
+        var st = b.ownerDocument.defaultView.getComputedStyle(b);
+        if (st.display !== 'none' && st.visibility !== 'hidden') small.push((b.className || 'btn') + ' h=' + Math.round(r.height));
+      }
+    });
+    return small;
+  }
+
+  function seedState() {
+    return {
+      v: 1, onboarded: true, goal: 'mass', daysPerWeek: 3, buildMode: 'auto', customDays: [],
+      equipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'],
+      selected: D.EXERCISES.map(function (e) { return e.id; }),
+      weights: {}, program: null, active: null, history: [],
+      settings: { rirEnabled: true, rirMode: 'minimal', feelEnabled: true, autoMode: 'recommend' },
+      progress: {}, blocks: [], level: null, pain: [], painLog: [], adaptLog: [], adaptPending: [],
+      planHistory: [], mesocycles: [], landmarks: {}, priorities: [], createdAt: NOW - 10 * DAY_MS,
+      profile: { experience: 'some', regularity: 'medium', daysPerWeek: 3, goal: 'mass', volumeTolerance: 'normal', strength: '', limitations: '', sessionMinutes: 75, history: '' }
+    };
+  }
+
+  async function main() {
+    try {
+      /* ===== 1. Чистота кода, D.VERSION, состав DSE и data.js ===== */
+      var srcEngine = await fetch('../engine.js').then(function (r) { return r.text(); });
+      var srcApp = await fetch('../app.js').then(function (r) { return r.text(); });
+      var srcUi = await fetch('../ui.js').then(function (r) { return r.text(); });
+      var srcSw = await fetch('../sw.js').then(function (r) { return r.text(); });
+      function cnt(s, sub) { return s.split(sub).length - 1; }
+      ck('engine.js чист от Math.random/Date.now/localStorage/window.DS/document',
+        cnt(srcEngine, 'Math.random') === 0 && cnt(srcEngine, 'Date.now') === 0 && cnt(srcEngine, 'localStorage') === 0 && cnt(srcEngine, 'window.DS') === 0 && cnt(srcEngine, 'document') === 0);
+      ck('app.js без Math.random, ровно 1 confirm(', cnt(srcApp, 'Math.random') === 0 && cnt(srcApp, 'confirm(') === 1, cnt(srcApp, 'confirm('));
+      ck('ui.js без Math.random, ровно 2 confirm(', cnt(srcUi, 'Math.random') === 0 && cnt(srcUi, 'confirm(') === 2, cnt(srcUi, 'confirm('));
+      ck('D.VERSION === v.1.06, sw.js disciplina-v26', D.VERSION === 'v.1.06' && srcSw.indexOf('disciplina-v26') !== -1, D.VERSION);
+      var mods16 = ['TrainingMethod', 'TrainingHistory', 'VolumeCalculator', 'ProgressionEngine', 'ProgressAnalyzer', 'FatigueAnalyzer', 'DeloadEngine', 'ProgramGenerator', 'WorkoutLogger', 'UserProfile', 'Landmarks', 'RecoveryMonitor', 'MesocycleTracker', 'ProgramQuality', 'ExplanationEngine', 'AdaptationEngine'];
+      ck('DSE экспортирует все 16 модулей и хелперы', mods16.every(function (m) { return DSE[m] && typeof DSE[m] === 'object'; }) && ['raisesVolume', 'rpeToRir', 'rirToRpe', 'effRir', 'validTrole'].every(function (f) { return typeof DSE[f] === 'function'; }));
+      ck('Приоритеты RP 70 / Helms 20 / Тимко 10 и 51 источник', D.METHOD.rp.priorities.rp === 70 && D.METHOD.rp.priorities.helms === 20 && D.METHOD.rp.priorities.other === 10 && D.METHOD.rp.sources.length === 51, JSON.stringify(D.METHOD.rp.priorities));
+      ck('auto-контракт: defaultMode recommend, neverAuto защищает вес/объём/якорь/боль/ручной вес',
+        D.METHOD.rp.auto.defaultMode === 'recommend' && D.METHOD.rp.auto.modes.length === 3 &&
+        ['increase_volume', 'add_sets', 'auto_mrv_target', 'replace_anchor_on_stall', 'ignore_pain', 'deload_by_calendar_only', 'overwrite_manual_weight'].every(function (k) { return D.METHOD.rp.auto.neverAuto.indexOf(k) !== -1; }));
+      ck('logs лимиты: adapt 300, planHistory 40, painLog 300, meso 24, recheck 7',
+        D.METHOD.rp.logs.adaptMax === 300 && D.METHOD.rp.logs.planHistoryMax === 40 && D.METHOD.rp.logs.painLogMax === 300 && D.METHOD.rp.logs.mesocyclesMax === 24 && D.METHOD.rp.logs.deloadRecheckDays === 7);
+
+      /* ===== 2. UserProfile и Landmarks ===== */
+      base();
+      var up0 = DSE.UserProfile.assess(S, NOW);
+      ck('UserProfile.assess: 9 входов, поля level/resolved/confidence', Object.keys(up0.inputs).length === 9 && !!up0.level && up0.resolved !== undefined && !!up0.confidence, Object.keys(up0.inputs).join(','));
+      S.profile.experience = 'novice'; S.level = 'advanced';
+      ck('UserProfile: завышенный уровень понижается при novice (консервативный старт)', DSE.UserProfile.assess(S, NOW).level === 'intermediate');
+      S.level = null;
+      var upB = DSE.UserProfile.assess(S, NOW);
+      ck('UserProfile: novice без ручного level → beginner и conservativeStart', upB.level === 'beginner' && !!upB.conservativeStart);
+      S.profile.experience = 'experienced'; S.profile.regularity = 'high';
+      ck('UserProfile: experienced + regularity high → advanced', DSE.UserProfile.assess(S, NOW).level === 'advanced');
+      S.history = [{ id: 'b1', ts: NOW - 20 * DAY_MS, entries: [] }];
+      var upBr = DSE.UserProfile.assess(S, NOW);
+      ck('UserProfile: перерыв 20 дней → returnFromBreak (>=14 дней)', !!(upBr.returnFromBreak && upBr.returnFromBreak.daysSince >= 14), JSON.stringify(upBr.returnFromBreak));
+
+      base();
+      var lm = DSE.Landmarks.all(S, NOW);
+      var lmOk = D.GORDER.every(function (m) {
+        var x = lm[m];
+        return x && x.mev <= x.working && x.working <= x.mav && x.mav < x.mrv && x.mrv <= D.METHOD.rp.muscles[m].mrv[1];
+      });
+      ck('Landmarks.all: MEV<=рабочий<=MAV<MRV и MRV не выше таблицы для всех 11 мышц', lmOk);
+      ck('Landmarks: directOnly, mrvIsTarget=false, autoVolumeGrowth=false', D.METHOD.rp.landmarks.directOnly === true && D.METHOD.rp.landmarks.mrvIsTarget === false && D.METHOD.rp.landmarks.autoVolumeGrowth === false);
+      var lm0 = clone(lm);
+      var rE = DSE.Landmarks.refineFromMesocycle(lm0, [], 'chest', { now: NOW });
+      var rEO = rE.chest || rE;
+      ck('Landmarks.refine: 0 мезоциклов → оценка не меняется', rEO.mev === lm0.chest.mev && rEO.working === lm0.chest.working && rEO.mrv === lm0.chest.mrv && rEO.confidence === lm0.chest.confidence);
+      var cycPos = [0, 1].map(function (i) { return { status: 'completed', muscle: 'chest', muscleSets: { chest: 40 }, responseToLoad: 'positive', id: 'cp' + i }; });
+      var rP = DSE.Landmarks.refineFromMesocycle(lm0, cycPos, 'chest', { now: NOW });
+      var rPO = rP.chest || rP;
+      ck('Landmarks.refine: 2 позитивных мезо → рабочий объём не завышается, confidence растёт, MRV не падает', rPO.working <= lm0.chest.working || rPO.mrv >= lm0.chest.mrv, JSON.stringify({ w: rPO.working, mrv: rPO.mrv, c: rPO.confidence }));
+      ck('Landmarks.refine: 2 позитивных мезо → confidence выше low и рабочая цель не завышена', rPO.confidence !== 'low' && rPO.working === lm0.chest.working && rPO.mrv >= lm0.chest.mrv, rPO.confidence);
+      var cycNeg = [0, 1].map(function (i) { return { status: 'completed', muscle: 'chest', muscleSets: { chest: 40 }, responseToLoad: 'negative', id: 'cn' + i }; });
+      var rN = DSE.Landmarks.refineFromMesocycle(lm0, cycNeg, 'chest', { now: NOW });
+      var rNO = rN.chest || rN;
+      ck('Landmarks.refine: 2 негативных мезо → рабочий уходит к MEV, MRV снижается, но MRV>MEV', rNO.working === rNO.mev && rNO.mrv <= lm0.chest.mrv && rNO.mrv > rNO.mev, JSON.stringify({ w: rNO.working, mrv: rNO.mrv }));
+
+      /* ===== 3. RecoveryMonitor, боль ≠ усталость, FatigueAnalyzer ===== */
+      var goodH = [0, 1, 2, 3].map(function (i) { return mkH('g' + i, NOW - (i + 1) * DAY_MS, 'normal', 4, goodE()); });
+      var rGood = DSE.RecoveryMonitor.evaluate({ history: goodH, pain: [] }, NOW);
+      ck('RecoveryMonitor: хорошая серия → good, score 0', rGood.code === 'good' && rGood.score === 0 && rGood.label, JSON.stringify({ code: rGood.code, label: rGood.label }));
+      var rEmpty = DSE.RecoveryMonitor.evaluate({ history: [], pain: [] }, NOW);
+      ck('RecoveryMonitor: пустая история → normal без штрафа, недостающие данные честно в missing', rEmpty.code === 'normal' && rEmpty.score === 0 && Array.isArray(rEmpty.missing) && rEmpty.missing.length >= 1, JSON.stringify(rEmpty.missing));
+      var rNorm = DSE.RecoveryMonitor.evaluate({ history: [0, 1, 2].map(function (i) { return mkH('n' + i, NOW - (i + 1) * DAY_MS, i === 1 ? 'hard' : 'normal', 4, goodE()); }), pain: [] }, NOW);
+      ck('RecoveryMonitor: одна тяжёлая из трёх → normal (не insufficient)', rNorm.code === 'normal');
+      var rIns = DSE.RecoveryMonitor.evaluate({
+        history: [0, 1, 2, 3].map(function (i) {
+          return mkH('i' + i, NOW - (i + 1) * 2 * DAY_MS, i < 2 ? 'hard' : 'normal', i < 2 ? 2 : 5,
+            [{ exId: 'bench', plannedSets: 3, doneSets: 3, targetRir: 2, lo: 6, hi: 12, sets: i < 2 ? [{ w: 50, r: 8, rir: 1 }, { w: 50, r: 8, rir: 1 }, { w: 50, r: 8, rir: 1 }] : [{ w: 50, r: 10, rir: 2 }, { w: 50, r: 10, rir: 2 }, { w: 50, r: 10, rir: 2 }] }]);
+        }), pain: []
+      }, NOW);
+      ck('RecoveryMonitor: серия тяжёлых + низкий субъективный балл + недобор запаса → insufficient (>=2 сигналов)', rIns.code === 'insufficient' && rIns.signalKinds >= 2, JSON.stringify({ code: rIns.code, sk: rIns.signalKinds }));
+      var decE = function (reps) { return ['bench', 'bb_row'].map(function (ex) { return { exId: ex, plannedSets: 3, doneSets: 3, targetRir: 2, lo: 6, hi: 12, sets: [{ w: 50, r: reps[0], rir: 2 }, { w: 50, r: reps[1], rir: 2 }, { w: 50, r: reps[2], rir: 2 }] }; }); };
+      var rDecl = DSE.RecoveryMonitor.evaluate({ history: [[8, 8, 8], [9, 9, 9], [10, 10, 10], [12, 12, 12]].map(function (rp, i) { return mkH('d' + i, NOW - (i + 1) * 2 * DAY_MS, i === 0 ? 'hard' : 'normal', i === 0 ? 2 : 5, decE(rp)); }), pain: [] }, NOW);
+      ck('RecoveryMonitor: устойчивое падение повторов на 2+ упражнениях → declining', rDecl.code === 'declining', rDecl.code);
+      var rSingle = DSE.RecoveryMonitor.evaluate({ history: [0, 1, 2].map(function (i) { return mkH('s' + i, NOW - (i + 1) * DAY_MS, 'normal', i === 0 ? 2 : 5, goodE()); }), pain: [] }, NOW);
+      ck('RecoveryMonitor: одиночный биомаркер (восстановление 2 один раз) ≠ insufficient', rSingle.code !== 'insufficient' && rSingle.code !== 'declining' && rSingle.signalKinds === 1, rSingle.code + '/' + rSingle.signalKinds);
+      var rPain = DSE.RecoveryMonitor.evaluate({ history: goodH, pain: ['bench'] }, NOW);
+      ck('Боль ≠ усталость: боль отмечена отдельно (painSeparate/painFlag), балл усталости и код не меняются', rPain.painSeparate === true && rPain.painFlag === true && rPain.score === rGood.score && rPain.code === rGood.code);
+      var rpeH = [0, 1, 2].map(function (i) { return mkH('rp' + i, NOW - (i + 1) * DAY_MS, 'normal', 5, [{ exId: 'bench', plannedSets: 3, targetRir: 2, lo: 6, hi: 12, sets: [{ w: 50, r: 10, rpe: 10 }, { w: 50, r: 10, rpe: 9 }, { w: 50, r: 10, rpe: 10 }] }]); });
+      ck('RPE 10/9 при цели запаса 2 переводится в запас и даёт сигнал low_rir', DSE.RecoveryMonitor.evaluate({ history: rpeH, pain: [] }, NOW).signals.some(function (s) { return s.kind === 'low_rir'; }));
+      ck('Одиночная крепатура 3/3 → 0 баллов (нет сигнала soreness)', !DSE.RecoveryMonitor.evaluate({ history: goodH, active: { soreness: 3 }, pain: [] }, NOW).signals.some(function (s) { return s.kind === 'soreness'; }));
+      var sorH = clone(goodH); sorH[0].soreness = 3; sorH[1].soreness = 3;
+      ck('Крепатура 3/3 дважды подряд → сигнал soreness веса 1', (function (s) { return !!s && s.weight === 1; })(DSE.RecoveryMonitor.evaluate({ history: sorH, pain: [] }, NOW).signals.find(function (s) { return s.kind === 'soreness'; })));
+
+      ck('FatigueAnalyzer: 1 тяжёлая сессия никогда не рекомендует разгрузку', DSE.FatigueAnalyzer.evaluate({ history: fatH(1, 1), pain: [] }, NOW).deloadRecommended === false);
+      ck('FatigueAnalyzer: 2 сессии с сигналами (окно <3) не рекомендуют разгрузку', DSE.FatigueAnalyzer.evaluate({ history: fatH(2, 2), pain: [] }, NOW).deloadRecommended === false);
+      ck('FatigueAnalyzer: 3 сигнальные из 3 при высоком балле → deloadRecommended', DSE.FatigueAnalyzer.evaluate({ history: fatH(3, 3), pain: [] }, NOW).deloadRecommended === true);
+      ck('FatigueAnalyzer: 2 сигнальные из 4 при score>=порога и hist>=3 → deloadRecommended', DSE.FatigueAnalyzer.evaluate({ history: fatH(4, 2), pain: [] }, NOW).deloadRecommended === true);
+
+      /* ===== 4. RPE/RIR, прогрессия, анализ прогресса, WorkoutLogger, сеттеры ===== */
+      ck('rpeToRir: clamp 10−RPE в 0..10 и null для мусора', DSE.rpeToRir(10) === 0 && DSE.rpeToRir(8) === 2 && DSE.rpeToRir(6) === 4 && DSE.rpeToRir(0) === 10 && DSE.rpeToRir(-2) === 10 && DSE.rpeToRir(12) === 0 && DSE.rpeToRir('x') === null);
+      ck('rirToRpe и effRir (приоритет явного rir, RPE 10 → 0, RPE 9 → 1)', DSE.rirToRpe(2) === 8 && DSE.rirToRpe(0) === 10 && DSE.effRir({ rpe: 9 }) === 1 && DSE.effRir({ rpe: 10 }) === 0 && DSE.effRir({ rir: 3, rpe: 10 }) === 3);
+
+      var benchEx = DS.byId('bench');
+      var pd = DSE.ProgressionEngine.decide({ ex: benchEx, prevW: 40, workW: 40, lo: 6, hi: 12, plannedSets: 3, targetRir: 2, doneRows: [{ w: 40, r: 12, rir: 2 }, { w: 40, r: 12, rir: 2 }, { w: 40, r: 12, rir: 2 }], feel: 'normal' });
+      ck('Прогрессия: верх диапазона во всех подходах с запасом → bump 40→42.5, сброс повторов к 6', pd.action === 'bump' && pd.w === 42.5 && pd.nextReps === 6, JSON.stringify(pd));
+      pd = DSE.ProgressionEngine.decide({ ex: benchEx, prevW: 40, workW: 40, lo: 6, hi: 12, plannedSets: 3, targetRir: 2, doneRows: [] });
+      ck('Прогрессия: нет отмеченных подходов → action none / insufficient (вес не трогаем)', pd.action === 'none' && pd.state === 'insufficient', JSON.stringify(pd));
+      pd = DSE.ProgressionEngine.decide({ ex: benchEx, prevW: 40, workW: 40, lo: 6, hi: 12, plannedSets: 3, targetRir: 2, manualW: true, doneRows: [{ w: 40, r: 12, rir: 3 }, { w: 40, r: 12, rir: 3 }, { w: 40, r: 12, rir: 3 }] });
+      ck('Прогрессия: ручной вес защищён (manualProtected, hold)', pd.action === 'hold' && pd.manualProtected === true && pd.w === 40, JSON.stringify(pd));
+      pd = DSE.ProgressionEngine.decide({ ex: benchEx, prevW: 50, workW: 50, lo: 6, hi: 12, plannedSets: 3, targetRir: 2, priorBelowLo: 2, doneRows: [{ w: 50, r: 3, rir: 0 }, { w: 50, r: 3, rir: 0 }, { w: 50, r: 3, rir: 0 }] });
+      ck('Прогрессия: повторы ниже lo ≥2 сессий и провал → backoff на шаг (50→47.5, decline)', pd.action === 'backoff' && pd.w === 47.5 && pd.state === 'decline', JSON.stringify(pd));
+      var bwEx = D.EXERCISES.find(function (e) { return e.eq === 'bodyweight' && e.pat !== 'hinge'; });
+      pd = DSE.ProgressionEngine.decide({ ex: bwEx, prevW: 0, workW: 0, lo: 6, hi: 12, plannedSets: 3, targetRir: 2, doneRows: [{ w: 0, r: 12, rir: 2 }, { w: 0, r: 12, rir: 2 }, { w: 0, r: 12, rir: 2 }] });
+      ck('Прогрессия: упражнение с собственным весом не получает отрицательный/ненулевой вес гантели', pd.w === 0 && (pd.action === 'reps' || pd.action === 'hold'), JSON.stringify(pd));
+
+      ck('ProgressAnalyzer: insufficient без истории', DSE.ProgressAnalyzer.analyzeEx({ history: [] }, 'bench').state === 'insufficient');
+      function stSeq(seqs) {
+        var out = [];
+        for (var si = 0; si < seqs.length; si++) {
+          var reps = seqs[si], ssets = [];
+          for (var sr = 0; sr < reps.length; sr++) ssets.push({ w: 50, r: reps[sr], rir: 2 });
+          out.push({ id: 'h' + si, ts: NOW - (seqs.length - si) * 2 * DAY_MS, feel: 'normal', entries: [{ exId: 'bench', lo: 6, hi: 12, targetRir: 2, plannedSets: 3, sets: ssets }] });
+        }
+        return { history: out };
+      }
+      ck('ProgressAnalyzer: рост 8→10→12 = progress', DSE.ProgressAnalyzer.analyzeEx(stSeq([[8, 8, 8], [10, 10, 10], [12, 12, 12]]), 'bench').state === 'progress');
+      ck('ProgressAnalyzer: падение 12→10→8 = decline', DSE.ProgressAnalyzer.analyzeEx(stSeq([[12, 12, 12], [10, 10, 10], [8, 8, 8]]), 'bench').state === 'decline');
+      ck('ProgressAnalyzer: 5 плоских сессий = stall (застой, не смена якоря автоматически)', DSE.ProgressAnalyzer.analyzeEx(stSeq([[8, 8, 8], [8, 8, 8], [8, 8, 8], [8, 8, 8], [8, 8, 8]]), 'bench').state === 'stall');
+      ck('ProgressAnalyzer.analyzeMuscle возвращает структуру с state', (function (m) { return m && typeof m === 'object' && !!m.state; })(DSE.ProgressAnalyzer.analyzeMuscle(stSeq([[8, 8, 8], [10, 10, 10]]), 'chest', { now: NOW })));
+
+      var cs = DSE.WorkoutLogger.cleanSet({ w: 50, r: 8, rpe: 8, rir: 2, _rpeRir: 8, extra: 1 });
+      ck('WorkoutLogger.cleanSet: чистит служебные/лишние поля, хранит rpe и rir', cs.w === 50 && cs.r === 8 && cs.rpe === 8 && cs.rir === 2 && !('_rpeRir' in cs) && !('extra' in cs), JSON.stringify(cs));
+      var cs2 = DSE.WorkoutLogger.cleanSet({ w: 50, r: 8, rpe: 7.5 });
+      ck('WorkoutLogger.cleanSet: незаполненный RIR не выдумывается', cs2.rpe === 7.5 && !('rir' in cs2), JSON.stringify(cs2));
+      var be = DSE.WorkoutLogger.buildEntry({ exId: 'bench', sets: 3, rows: [{ w: 50, r: 10, done: true, rir: 2 }, { w: 50, r: 10, done: false }], targetRir: 2 });
+      ck('WorkoutLogger.buildEntry: в запись идут только выполненные подходы, plannedSets сохраняется', be.sets.length === 1 && be.doneSets === 1 && be.plannedSets === 3 && be.completedAll === false, JSON.stringify({ s: be.sets.length, ps: be.plannedSets, all: be.completedAll }));
+      var br = DSE.WorkoutLogger.buildRecord({ ts: NOW, dayKey: 'A', entries: [{ exId: 'bench', sets: [{ w: 50, r: 10, done: true }, { w: 50, r: 10, done: true }] }], recovery: 4, soreness: 1, comment: 'ok' });
+      ck('WorkoutLogger.buildRecord: тоннаж, recovery, soreness, комментарий', br.doneSets === 2 && br.volume === 1000 && br.recovery === 4 && br.soreness === 1 && br.comment === 'ok', JSON.stringify({ ds: br.doneSets, vol: br.volume }));
+
+      base(); DS.generateProgram({ fresh: true });
+      DS.startSession({ key: 'A', name: 'T', items: [{ exId: 'bench', sets: 2, lo: 6, hi: 12, rir: 2 }] }, NOW);
+      DS.setSetRir(0, 0, 3); DS.setSetRpe(0, 0, 8);
+      ck('setSetRpe: не затирает rir и удаляет _rpeRir', S.active.entries[0].rows[0].rpe === 8 && S.active.entries[0].rows[0].rir === 3 && !('_rpeRir' in S.active.entries[0].rows[0]));
+      DS.setSetRpe(0, 0, 99); ck('setSetRpe кламп 1..10', S.active.entries[0].rows[0].rpe === 10);
+      DS.setSetRpe(0, 0, null); ck('setSetRpe(null) удаляет rpe («неизвестно» ≠ 0)', !('rpe' in S.active.entries[0].rows[0]));
+      var rpeCyc = []; for (var i = 0; i < 6; i++) { DS.cycleSetRpe(0, 0); rpeCyc.push(S.active.entries[0].rows[0].rpe === undefined ? null : S.active.entries[0].rows[0].rpe); }
+      ck('cycleSetRpe цикл 6,7,8,9,10,—', JSON.stringify(rpeCyc) === JSON.stringify([6, 7, 8, 9, 10, null]), rpeCyc.join(','));
+      DS.setSetRir(0, 0, 99); ck('setSetRir кламп 0..5', S.active.entries[0].rows[0].rir === 5);
+      DS.setSetRir(0, 0, null); ck('setSetRir(null) удаляет rir', !('rir' in S.active.entries[0].rows[0]));
+      var rirCyc = []; for (var j = 0; j < 7; j++) { DS.cycleSetRir(0, 0); rirCyc.push(S.active.entries[0].rows[0].rir === undefined ? null : S.active.entries[0].rows[0].rir); }
+      ck('cycleSetRir цикл 0,1,2,3,4,5,—', JSON.stringify(rirCyc) === JSON.stringify([0, 1, 2, 3, 4, 5, null]), rirCyc.join(','));
+      S.active.entries[0].rows[0].done = true; S.active.entries[0].rows[0].w = 40; S.active.entries[0].rows[0].r = 8;
+      DS.finishSession(NOW + 3600000);
+
+      /* ===== 5. AdaptationEngine: сценарии, neverAuto, 3 режима, applyDecision, рекомендации ===== */
+      benchInPlan();
+      S.history = exHist([{ s: [[50, 12, 2], [50, 12, 2], [50, 12, 2]] }, { s: [[50, 10, 2], [50, 10, 2], [50, 10, 2]] }]);
+      var decA = DSE.AdaptationEngine.assess(S, NOW).filter(function (d) { return d.exId === 'bench'; });
+      ck('Сценарий А: выполнение плана с запасом → рост по двойной прогрессии (без авто-подходов)', decA.some(function (d) { return d.scenario === 'A' && (d.kind === 'increase_weight' || d.kind === 'increase_reps'); }), decA.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+
+      benchInPlan();
+      S.history = exHist([{ ps: 4, s: [[50, 8, 2], [50, 8, 2], [50, 8, 2]] }, { ps: 4, s: [[50, 8, 2], [50, 8, 2], [50, 8, 2]] }, { ps: 4, s: [[50, 8, 2], [50, 8, 2], [50, 8, 2], [50, 8, 2]] }]);
+      var recB = DSE.RecoveryMonitor.evaluate(S, NOW), fatB = DSE.FatigueAnalyzer.evaluate(S, NOW);
+      var decB = DSE.AdaptationEngine.assess(S, NOW).filter(function (d) { return d.exId === 'bench'; });
+      ck('Сценарий Б: недобор подходов на фоне хорошего восстановления → hold_weight и fix_recovery_habits (без разгрузки и без веса вниз)', recB.code === 'good' && fatB.deloadRecommended === false && decB.some(function (d) { return d.scenario === 'B' && d.kind === 'hold_weight'; }) && decB.some(function (d) { return d.scenario === 'B' && d.kind === 'fix_recovery_habits'; }), decB.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+
+      benchInPlan();
+      S.program.days.forEach(function (d) { d.items.forEach(function (it) { if (it.exId === 'bench') { it.anchor = true; it.role = 'anchor'; } }); });
+      var flatB = { s: [[50, 8, 2], [50, 8, 2], [50, 8, 2]] };
+      S.history = exHist([flatB, flatB, flatB, flatB, flatB, flatB]);
+      var decV = DSE.AdaptationEngine.assess(S, NOW).filter(function (d) { return d.exId === 'bench'; });
+      ck('Сценарий В: 6 плоских сессий → сценарий В есть, якорь НЕ заменяется автоматически', decV.some(function (d) { return d.scenario === 'V'; }) && !decV.some(function (d) { return /swap|replace/.test(d.kind); }), decV.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+      var planBeforeV = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId + ':' + i.anchor; }); }));
+      decV.forEach(function (d) { DSE.AdaptationEngine.applyDecision(S, d, NOW); });
+      ck('Сценарий В: applyDecision решений застоя сохраняет exId и anchor в плане', JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.exId + ':' + i.anchor; }); })) === planBeforeV);
+      var sc = DSE.AdaptationEngine.swapCandidate(S, 'bench', { anchor: true, exclude: ['bench'] });
+      ck('swapCandidate: ручная замена предлагает другое упражнение (кандидат существует и не совпадает)', !!sc && (sc.id || sc.exId) !== 'bench', sc && (sc.id || sc.n));
+
+      benchInPlan();
+      S.history = exHist([
+        { ps: 4, s: [[50, 5, 0], [50, 5, 0]] }, { ps: 4, s: [[50, 5, 0], [50, 5, 0]] }, { ps: 4, s: [[50, 5, 0], [50, 5, 0]] }, { ps: 4, s: [[50, 5, 0], [50, 5, 0]] }
+      ], { feel: 'hard', recovery: 1, targetRir: 3 });
+      S.history.forEach(function (h) { h.entries[0].lo = 6; h.entries[0].targetRir = 3; });
+      var decG = DSE.AdaptationEngine.assess(S, NOW);
+      var gKinds = decG.filter(function (d) { return d.scenario === 'G'; }).map(function (d) { return d.kind; });
+      ck('Сценарий Г: недовосстановление → hold_weight, reduce_volume, reduce_intensity, start_deload', decG.some(function (d) { return d.scenario === 'G'; }) && ['hold_weight', 'reduce_volume', 'reduce_intensity', 'start_deload'].every(function (k) { return gKinds.indexOf(k) !== -1; }), gKinds.join(','));
+      var gHoldOpt = decG.find(function (d) { return d.scenario === 'G' && d.data && Array.isArray(d.data.options); });
+      ck('Сценарий Г: показаны 4 варианта Майка A/B/C/D', !!gHoldOpt && gHoldOpt.data.options.length === 4 && ['A ', 'B ', 'C ', 'D '].every(function (p, idx) { return String(gHoldOpt.data.options[idx]).indexOf(p) === 0; }), gHoldOpt && JSON.stringify(gHoldOpt.data.options));
+
+      benchInPlan(); S.pain = ['bench'];
+      var decP = DSE.AdaptationEngine.assess(S, NOW).filter(function (d) { return d.exId === 'bench'; });
+      ck('Боль — отдельный сценарий: swap_pain_exercise (autoSafe, независимо от сценариев усталости)', decP.some(function (d) { return d.kind === 'swap_pain_exercise' && d.scenario === 'pain' && d.autoSafe === true; }), decP.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+
+      benchInPlan(); S.history = [{ id: 'old', ts: NOW - 20 * DAY_MS, feel: 'normal', recovery: 4, entries: [{ exId: 'bench', lo: 6, hi: 12, targetRir: 2, sets: [{ w: 50, r: 8, rir: 2 }] }] }];
+      var decBr = DSE.AdaptationEngine.assess(S, NOW);
+      ck('Событие: перерыв 20 дней → return_from_break', decBr.some(function (d) { return d.kind === 'return_from_break' && d.scenario === 'event'; }), decBr.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+      var bwPlan = DSE.AdaptationEngine.beforeWorkout(S, 'A', NOW);
+      ck('beforeWorkout: возвращает корректированные items и notes для возврата после перерыва', bwPlan && Array.isArray(bwPlan.items) && Array.isArray(bwPlan.notes) && bwPlan.items.length > 0, JSON.stringify(Object.keys(bwPlan || {})));
+
+      benchInPlan(); S.history = [{ id: 'miss8', ts: NOW - 8 * DAY_MS, feel: 'normal', recovery: 4, entries: [] }];
+      var decMiss = DSE.AdaptationEngine.assess(S, NOW).filter(function (d) { return d.scenario === 'event'; });
+      ck('Событие: пропуск 8 дней (<14) не отрабатывается двойным объёмом', decMiss.every(function (d) { return !d.data || d.data.doubleVolume !== true; }) && decMiss.some(function (d) { return d.kind === 'no_change'; }), decMiss.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+
+      benchInPlan(); S.equipment = ['bodyweight'];
+      var decEq = DSE.AdaptationEngine.assess(S, NOW);
+      ck('Событие: недоступен инвентарь (только своё тело) → equipment_adjust', decEq.some(function (d) { return d.kind === 'equipment_adjust' && d.scenario === 'event'; }), decEq.map(function (d) { return d.kind + ':' + d.scenario; }).join(','));
+
+      benchInPlan(); S.weights.bench = { w: 80, r: 8, manual: true };
+      S.history = exHist([{ s: [[80, 8, 2], [80, 8, 2], [80, 8, 2]] }, { s: [[80, 8, 2], [80, 8, 2], [80, 8, 2]] }]);
+      var decM = DSE.AdaptationEngine.assess(S, NOW);
+      ck('Ручной вес защищён: manual_weight_respect (manualProtected, scenario none)', decM.some(function (d) { return d.kind === 'manual_weight_respect' && d.manualProtected === true; }), decM.filter(function (d) { return d.exId === 'bench'; }).map(function (d) { return d.kind; }).join(','));
+
+      benchInPlan(); S.pain = ['bench']; S.history = fatH(4, 2);
+      var allDec = DSE.AdaptationEngine.assess(S, NOW);
+      ck('assess: решения структурированы (reason/inputs/data/scenario), никаких increase_volume/add_sets', allDec.length > 0 && allDec.every(function (d) {
+        return d.kind !== 'increase_volume' && d.kind !== 'add_sets' && typeof d.reason === 'string' && d.reason.length > 0 &&
+          d.inputs && typeof d.inputs === 'object' && d.data && typeof d.data === 'object' && typeof d.scenario === 'string';
+      }), 'count=' + allDec.length);
+
+      ck('raisesVolume распознаёт повышение объёма и не путает со снижением',
+        DSE.raisesVolume({ kind: 'increase_volume' }) === true && DSE.raisesVolume({ kind: 'add_sets' }) === true && DSE.raisesVolume({ kind: 'auto_mrv_target' }) === true &&
+        DSE.raisesVolume({ action: 'custom_x', addSets: true }) === true &&
+        DSE.raisesVolume({ kind: 'reduce_volume' }) === false && DSE.raisesVolume({ kind: 'hold_weight' }) === false && DSE.raisesVolume('add_sets') === true);
+
+      benchInPlan();
+      var sumSets = function () { return S.program.days.reduce(function (a, d) { return a + d.items.reduce(function (x, i) { return x + i.sets; }, 0); }, 0); };
+      var s0 = sumSets();
+      var wIvB4 = JSON.stringify(S.weights);
+      DSE.AdaptationEngine.applyDecision(S, { kind: 'increase_volume', exId: 'bench', setsDelta: 2, data: { setsDelta: 2 } }, NOW);
+      DSE.AdaptationEngine.applyDecision(S, { kind: 'add_sets', exId: 'bench', setsDelta: 2, data: { setsDelta: 2 } }, NOW);
+      ck('applyDecision: increase_volume и add_sets НЕ повышают подходы (neverAuto) и не трогают веса', sumSets() === s0 && JSON.stringify(S.weights) === wIvB4 && D.METHOD.rp.auto.neverAuto.indexOf('increase_volume') !== -1 && D.METHOD.rp.auto.neverAuto.indexOf('add_sets') !== -1, JSON.stringify({ s0: s0, s1: sumSets() }));
+      var wJ0 = JSON.stringify(S.weights);
+      ck('applyDecision: increase_weight возвращает false и не меняет вес', DSE.AdaptationEngine.applyDecision(S, { kind: 'increase_weight', exId: 'bench', toWeight: 999, data: { toWeight: 999 } }, NOW) === false && JSON.stringify(S.weights) === wJ0);
+      var rvItem = S.program.days[0].items.filter(function (it) { return it.exId === 'bench'; })[0] || S.program.days[0].items[0];
+      rvItem.sets = 4;
+      var sumB4Rv = sumSets();
+      DSE.AdaptationEngine.applyDecision(S, { kind: 'reduce_volume', exId: rvItem.exId, setsDelta: 1, data: { setsDelta: 1 } }, NOW);
+      ck('applyDecision: reduce_volume реально снижает подходы и никогда не повышает', sumSets() <= sumB4Rv - 1, sumB4Rv + '→' + sumSets());
+      benchInPlan(); S.weights.bench = { w: 50, r: 8, manual: true };
+      DSE.AdaptationEngine.applyDecision(S, { kind: 'backoff_weight', exId: 'bench', toWeight: 40, data: { toWeight: 40 } }, NOW);
+      DSE.AdaptationEngine.applyDecision(S, { kind: 'reduce_intensity', exId: 'bench', data: {} }, NOW);
+      ck('applyDecision: ручной вес не снижается ни backoff, ни reduce_intensity', S.weights.bench.w === 50 && S.weights.bench.manual === true, JSON.stringify(S.weights.bench));
+
+      function modeRun(mode) {
+        benchInPlan();
+        S.settings.autoMode = mode;
+        var d0 = S.program.days[0], it0 = d0.items[0];
+        it0.sets = 4;
+        var beforeDays = JSON.stringify(S.program.days);
+        var sBefore = sumSets();
+        var logBefore = S.adaptLog.length;
+        var dSafe = { kind: 'reduce_volume', exId: it0.exId, dayKey: d0.key, setsDelta: 1, autoSafe: true, reason: 'safe cut', data: { setsDelta: 1 } };
+        var dUp = { kind: 'increase_weight', exId: it0.exId, toWeight: 999, autoSafe: false, reason: 'up', data: { toWeight: 999 } };
+        var dAdd = { kind: 'add_sets', exId: it0.exId, autoSafe: true, reason: 'add', data: {} };
+        var r = DSE.AdaptationEngine.afterWorkout(S, [dSafe, dUp, dAdd], NOW);
+        return { r: r, beforeDays: beforeDays, sBefore: sBefore, logBefore: logBefore };
+      }
+      var m1 = modeRun('recommend');
+      ck('Режим «recommend»: решения в ожидающие рекомендации, план не меняется, appliedAutomatically=false',
+        S.adaptPending.length >= 1 && JSON.stringify(S.program.days) === m1.beforeDays && S.adaptLog.slice(m1.logBefore).every(function (l) { return l.appliedAutomatically === false; }));
+      var m2 = modeRun('auto');
+      ck('Режим «auto»: применяются только autoSafe снижения (не вес вверх, не объём вверх), очередь очищена, подходы снижены',
+        S.adaptPending.length === 0 && m2.r.applied.length > 0 && m2.r.applied.every(function (d) { return d.autoSafe === true && !DSE.raisesVolume(d) && d.kind !== 'increase_weight'; }) &&
+        sumSets() < m2.sBefore && S.adaptLog.slice(m2.logBefore).filter(function (l) { return l.appliedAutomatically; }).every(function (l) {
+          return D.METHOD.rp.auto.allowedActions.indexOf(l.kind) !== -1 && !DSE.raisesVolume(l) && l.kind !== 'increase_weight';
+        }), JSON.stringify({ applied: m2.r.applied.map(function (d) { return d.kind; }), s0: m2.sBefore, s1: sumSets() }));
+      var m3 = modeRun('manual');
+      ck('Режим «manual»: план и рекомендации не тронуты, 3 решения только залогированы (loggedOnly, appliedAutomatically=false)',
+        JSON.stringify(S.program.days) === m3.beforeDays && S.adaptPending.length === 0 && S.adaptLog.slice(m3.logBefore).length === 3 &&
+        S.adaptLog.slice(m3.logBefore).every(function (l) { return l.loggedOnly === true && l.appliedAutomatically === false; }));
+
+      ck('DS.setAutoMode принимает только 3 режима', DS.setAutoMode('auto') === true && S.settings.autoMode === 'auto' && DS.setAutoMode('bogus') === false && S.settings.autoMode === 'auto' && DS.setAutoMode('manual') === true && DS.setAutoMode('recommend') === true);
+
+      benchInPlan();
+      var d0r = S.program.days[0], tIt = d0r.items[0];
+      tIt.sets = 3;
+      S.adaptPending = [{ id: 'rv1', kind: 'reduce_volume', exId: tIt.exId, dayKey: d0r.key, reason: 'cut', setsDelta: 1, data: { setsDelta: 1 } }];
+      var rAp1 = DS.applyRecommendation('rv1', NOW);
+      ck('applyRecommendation: reduce_volume применяется вручную пользователем и убирается из очереди', rAp1 === true && S.adaptPending.length === 0 && tIt.sets === 2, JSON.stringify({ r: rAp1, sets: tIt.sets }));
+      S.weights.bench = { w: 50, r: 8 };
+      S.adaptPending = [{ id: 'pw1', kind: 'increase_weight', exId: 'bench', toWeight: 55, reason: 'up' }];
+      var rAp2 = DS.applyRecommendation('pw1', NOW);
+      ck('applyRecommendation: increase_weight ставит вес, когда пользователь явно нажал «Применить»', rAp2 === true && S.weights.bench.w === 55 && S.adaptPending.length === 0, JSON.stringify({ r: rAp2, w: S.weights.bench.w }));
+      S.weights.bench = { w: 50, r: 8, manual: true };
+      S.adaptPending = [{ id: 'pw2', kind: 'increase_weight', exId: 'bench', toWeight: 55, reason: 'up' }];
+      DS.applyRecommendation('pw2', NOW);
+      ck('applyRecommendation: ручной вес не перезаписывается даже из очереди', S.weights.bench.w === 50 && S.weights.bench.manual === true && S.adaptPending.length === 0);
+      S.adaptPending = [{ kind: 'hold_weight', exId: 'bench', reason: 'noid' }];
+      ck('applyRecommendation: fallback id apidx0 для записей без id', DS.applyRecommendation('apidx0', NOW) === true && S.adaptPending.length === 0);
+      ck('applyRecommendation: неизвестный id → false', DS.applyRecommendation('no-such-rec', NOW) === false);
+      var daysB4Dis = JSON.stringify(S.program.days), logB4Dis = S.adaptLog.length;
+      S.adaptPending = [{ id: 'dp1', kind: 'hold_weight', exId: 'bench', reason: 'hold' }];
+      var rDis = DS.dismissRecommendation('dp1', NOW);
+      ck('dismissRecommendation: удаляет из очереди, пишет dismiss_recommendation, план не трогает',
+        rDis === true && S.adaptPending.length === 0 && S.adaptLog.length === logB4Dis + 1 && S.adaptLog[S.adaptLog.length - 1].kind === 'dismiss_recommendation' && JSON.stringify(S.program.days) === daysB4Dis);
+
+      /* ===== 6. FIFO, миграция, снимки, разгрузка, боль сквозная, мезоцикл ===== */
+      base();
+      for (var a1 = 0; a1 < 310; a1++) { S.adaptPending = [{ id: 'fx' + a1, kind: 'hold_weight', reason: 'fifo' + a1 }]; DS.dismissRecommendation('fx' + a1, NOW + 10000 + a1); }
+      ck('FIFO adaptLog: не длиннее 300 после 310 записей', S.adaptLog.length === 300, S.adaptLog.length);
+      base();
+      for (var a2 = 0; a2 < 310; a2++) { S.pain = []; DS.addPain('bb_curl', {}, NOW + 100000 + a2); }
+      ck('FIFO painLog: не длиннее 300 после 310 отметок боли', S.painLog.length === 300 && S.painLog.length <= D.METHOD.rp.logs.painLogMax, S.painLog.length);
+      base(); DS.generateProgram({ fresh: true });
+      for (var a3 = 0; a3 < 45; a3++) { S.program.days[0].items[0].sets = 2 + (a3 % 5); DS.pushPlanSnapshot('snap' + a3, NOW + a3 * 1000); }
+      ck('FIFO planHistory: не длиннее 40 снимков', S.planHistory.length === 40, S.planHistory.length);
+
+      base(); DS.generateProgram({ fresh: true });
+      delete S.settings.autoMode; S.profile = null;
+      var mRet = DS.migrateEngineState(S);
+      var mJ1 = JSON.stringify(S);
+      DS.migrateEngineState(S);
+      ck('migrateEngineState: заполняет профиль/autoMode дефолтами, возвращает S, идемпотентен', mRet === S && DS.S === S && JSON.stringify(S) === mJ1 && S.settings.autoMode === 'recommend' && S.profile && typeof S.profile === 'object', S.settings.autoMode);
+
+      ck('restorePlanVersion: несуществующий id → false', DS.restorePlanVersion('no-such-version', NOW) === false);
+      S.weights = { bench: { w: 77, r: 8 } };
+      var wSnap = JSON.stringify(S.weights), hSnap = JSON.stringify(S.history);
+      var snap = DS.pushPlanSnapshot('unit test', NOW);
+      S.program.days[0].items[0].sets = 1;
+      var rRest = DS.restorePlanVersion(snap.id, NOW + 1000);
+      ck('Снимки: восстановление возвращает дни снимка, сохраняет веса и историю, anchor↔role и trole валидны',
+        rRest === true && JSON.stringify(S.program.days) === JSON.stringify(snap.days) && JSON.stringify(S.weights) === wSnap && JSON.stringify(S.history) === hSnap &&
+        S.program.days.every(function (d) { return d.items.every(function (it) { return it.anchor === (it.role === 'anchor') && DSE.validTrole(it.trole); }); }));
+
+      base(); DS.generateProgram({ fresh: true });
+      DS.startDeload();
+      var sDl = sumSets();
+      var snapDl = DS.pushPlanSnapshot('dl snap', NOW);
+      DS.endDeload();
+      ck('DS.startDeload/endDeload: разгрузка снижает подходы, endDeload восстанавливает', sumSets() > sDl, sDl + '→' + sumSets());
+      DS.startDeload();
+      ck('Восстановление снимка во время разгрузки сохраняет режим разгрузки и подходы ≥1',
+        DS.restorePlanVersion(snapDl.id, NOW + 6000) === true && !!S.program.deload && S.program.days.every(function (d) { return d.items.every(function (it) { return it.sets >= 1; }); }));
+      DS.endDeload();
+      S.weights.bench = { w: 80, r: 8 };
+      var wBeforeDl = JSON.stringify(S.weights);
+      DSE.DeloadEngine.start(S, {}, NOW);
+      var d1 = JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.sets; }); }));
+      DSE.DeloadEngine.start(S, {}, NOW + 100);
+      ck('DeloadEngine.start идемпотентен, не трогает веса, поднимает RIR до ≥3', d1 === JSON.stringify(S.program.days.map(function (d) { return d.items.map(function (i) { return i.sets; }); })) && JSON.stringify(S.weights) === wBeforeDl && S.program.days.every(function (d) { return d.items.every(function (i) { return i.rir >= D.METHOD.deload.minRir; }); }));
+      ck('DeloadEngine.end снимает разгрузку и возвращает true', DSE.DeloadEngine.end(S, NOW + 8 * DAY_MS) === true && !S.program.deload);
+
+      base(); DS.generateProgram({ fresh: true });
+      if (!S.program.days.some(function (d) { return d.items.some(function (it) { return it.exId === 'bench'; }); })) S.program.days[0].items[0].exId = 'bench';
+      S.weights.bench = { w: 70, r: 8 }; S.history = [{ id: 'keepH', ts: NOW - 2 * DAY_MS, entries: [] }];
+      var wB4Pain = JSON.stringify(S.weights), hB4Pain = JSON.stringify(S.history);
+      var ap1 = DS.addPain('bench', { reason: 'test' }, NOW);
+      var plLen = S.painLog.length;
+      DS.addPain('bench', { reason: 'test again' }, NOW + 1000);
+      ck('DS.addPain: убирает упражнение из плана, сохраняет веса и историю, не дублирует в S.pain и painLog',
+        ap1 === true && !S.program.days.some(function (d) { return d.items.some(function (it) { return it.exId === 'bench'; }); }) &&
+        JSON.stringify(S.weights) === wB4Pain && JSON.stringify(S.history) === hB4Pain && S.pain.filter(function (x) { return x === 'bench'; }).length === 1 && S.painLog.length === plLen, JSON.stringify({ ap1: ap1, pain: S.pain }));
+      ck('DS.addPain: несуществующий ID упражнения → false', DS.addPain('nonexistent_ex_id', {}, NOW) === false);
+
+      base(); DS.generateProgram({ fresh: true });
+      S.pain = [];
+      DS.startSession({ key: 'A', name: 'T', items: [{ exId: 'bb_curl', sets: 2, lo: 8, hi: 12, rir: 2 }, { exId: 'bb_row', sets: 2, lo: 6, hi: 12, rir: 2 }] }, NOW);
+      S.active.entries.forEach(function (e) { e.rows.forEach(function (r) { r.done = true; }); });
+      DS.toggleEntryPain(0, NOW);
+      ck('toggleEntryPain: помечает упражнение в активной тренировке, строки подходов на месте', S.active.entries[0].pain === true && S.active.entries[0].rows.length === 2);
+      DS.finishSession(NOW + 3600000);
+      ck('finishSession: боль упражнения из сессии попадает в запись истории и в S.pain, соседние не страдают',
+        S.history[0].entries[0].pain === true && S.pain.indexOf('bb_curl') !== -1 && S.pain.indexOf('bb_row') === -1, JSON.stringify(S.pain));
+      var hRec = S.history[0];
+      var volB4 = hRec.volume, setsB4 = JSON.stringify(hRec.entries.map(function (e) { return e.sets; }));
+      ck('toggleHistPain: отмечает и снимает боль по прошлой тренировке без изменения факта подходов и тоннажа',
+        DS.toggleHistPain(hRec.id, 'bb_row', NOW + 4 * 3600000) === true && S.pain.indexOf('bb_row') !== -1 &&
+        DS.toggleHistPain(hRec.id, 'bb_row', NOW + 5 * 3600000) === true && S.pain.indexOf('bb_row') === -1 &&
+        hRec.volume === volB4 && JSON.stringify(hRec.entries.map(function (e) { return e.sets; })) === setsB4);
+      ck('DS.clearPain: снимает боль один раз, повторный сброс false', DS.clearPain('bb_curl', NOW + 6 * 3600000) === true && DS.clearPain('bb_curl', NOW + 7 * 3600000) === false);
+
+      base();
+      var mc1 = DSE.MesocycleTracker.current(S, NOW);
+      ck('MesocycleTracker.current: активный мезоцикл с массивом сессий', mc1 && mc1.status === 'active' && Array.isArray(mc1.sessions));
+      var recM = { id: 'ms1', dayKey: 'A', ts: NOW, entries: [{ exId: 'bench', sets: [{ w: 50, r: 10 }, { w: 50, r: 10 }] }] };
+      DSE.MesocycleTracker.recordSession(S, recM, NOW + 1000);
+      DSE.MesocycleTracker.recordSession(S, recM, NOW + 2000);
+      ck('MesocycleTracker.recordSession: дедуп по id записи', mc1.sessions.length === 1, 'sessions=' + mc1.sessions.length);
+      var mcDone = DSE.MesocycleTracker.complete(S, NOW + 21 * DAY_MS, {});
+      ck('MesocycleTracker.complete: итоги performance/volumeByMuscle/frequency/responseToLoad', mcDone && mcDone.status === 'completed' && mcDone.performance !== undefined && mcDone.volumeByMuscle !== undefined && mcDone.frequency !== undefined && typeof mcDone.responseToLoad === 'string', mcDone && mcDone.responseToLoad);
+
+      /* ===== 7. ProgramQuality (QC), объяснения, debug, защита ручного веса после сессии ===== */
+      base(); DS.generateProgram({ fresh: true });
+      var qc = S.program.qc;
+      var qcKeys = ['version', 'level', 'goal', 'daysPerWeek', 'totalSets', 'directSets', 'indirectSets', 'avgSetsPerWorkout', 'perMuscle', 'rpTargetDirect', 'rpSetCap', 'rirAvg', 'rirRange', 'intensity', 'rirPlanRange', 'frequency', 'minutes', 'levelFit', 'goalFit', 'recoveryFit', 'warnings', 'uncertainty'];
+      ck('ProgramQuality: S.program.qc содержит все обязательные поля', qcKeys.every(function (k) { return k in qc; }));
+      ck('ProgramQuality.perMuscle: perSession по длине недели и frequency = число дней с работой мышцы',
+        D.GORDER.every(function (m) { var pm = qc.perMuscle[m]; return pm && Array.isArray(pm.perSession) && pm.perSession.length === S.program.days.length && pm.frequency === pm.perSession.filter(function (n) { return n > 0; }).length; }), JSON.stringify(qc.perMuscle.chest));
+      ck('ProgramQuality.rpSetCap: целочисленный потолок ≥1 по каждой группе; rpTargetDirect числовой',
+        D.GORDER.every(function (m) { return Number.isInteger(qc.rpSetCap[m]) && qc.rpSetCap[m] >= 1 && typeof qc.rpTargetDirect[m] === 'number'; }));
+      ck('ProgramQuality.minutes и qc.warnings/debug корректны',
+        qc.minutes && qc.minutes.min > 0 && qc.minutes.max >= qc.minutes.min && Array.isArray(qc.warnings) && !!qc.levelFit && !!qc.goalFit && !!qc.recoveryFit);
+      ck('program зеркалит qc (rpTargetDirect/rpSetCap) и хранит справочный mesocyclePlan (не перезаписывает it.rir)',
+        JSON.stringify(S.program.rpTargetDirect) === JSON.stringify(qc.rpTargetDirect) && JSON.stringify(S.program.rpSetCap) === JSON.stringify(qc.rpSetCap) &&
+        S.program.mesocyclePlan.level === qc.level && S.program.mesocyclePlan.deloadAfter === true && S.program.mesocyclePlan.note.indexOf('Справочная') !== -1 &&
+        !!(S.program.debug && S.program.debug.weightedVolume) && !!qc.directVsWeighted);
+
+      var exIt = S.program.days[0].items[0];
+      var eItem = DS.explainItem(exIt.exId, S.program.days[0].key);
+      ck('DS.explainItem: summary и непустой список reasons', eItem && typeof eItem.summary === 'string' && eItem.summary.length > 0 && Array.isArray(eItem.reasons) && eItem.reasons.length > 0);
+      var eMus = DS.explainMuscle('chest');
+      ck('DS.explainMuscle: summary, reasons и landmarks', eMus && typeof eMus.summary === 'string' && Array.isArray(eMus.reasons) && eMus.reasons.length > 0 && !!eMus.landmarks);
+      ck('ExplanationEngine.explainDecision помечает «Применено автоматически: да/нет»',
+        DSE.ExplanationEngine.explainDecision({ kind: 'hold_weight', reason: 'Тест', appliedAutomatically: true }).indexOf('Применено автоматически') !== -1 &&
+        DSE.ExplanationEngine.explainDecision({ kind: 'hold_weight', reason: 'Тест', appliedAutomatically: false }).indexOf('Применено автоматически: нет') !== -1);
+
+      base(); DS.generateProgram({ fresh: true });
+      S.active = { dayKey: 'A', name: 'T', startedAt: NOW, entries: [{ exId: 'bench', sets: 1, plannedSets: 1, lo: 6, hi: 12, rir: 2, targetRir: 2, rows: [{ w: 50, r: 12, done: true, rir: 3 }] }] };
+      DS.markManualWeight('bench', 50);
+      DS.finishSession(NOW + 3600000);
+      ck('finishSession: ручной вес не повышается автоматикой даже при верхе диапазона', S.weights.bench.w === 50 && S.weights.bench.manual === true, JSON.stringify(S.weights.bench));
+
+      /* ===== 8. UI в реальном DOM (iframe): 320 и 390 px, клики, input, confirm=0, RIR=false, nav ===== */
+      for (var wIdx = 0; wIdx < 2; wIdx++) {
+        (function (W) {
+          // Подготовим ширину во внешней переменной для синхронного колбэка
+          window.__coachTestW = W;
+        })(wIdx === 0 ? 320 : 390);
+        var curW = wIdx === 0 ? 320 : 390;
+        await iframeRun('coachui=' + curW + '_' + Date.now(), seedState(), undefined, function (w, DSi, Si, doc, ick) {
+          var wConf = 0, wRand = 0;
+          w.confirm = function () { wConf++; return false; };
+          var innerRealRandom = w.Math.random;
+          w.Math.random = function () { wRand++; return innerRealRandom(); };
+          var tag = W_LABEL(curW) + ' ';
+
+          function W_LABEL(x) { return x + 'px'; }
+          function lay(name) {
+            var ov = overflowInfo(doc);
+            var sm = smallButtons(doc);
+            ick(tag + name + ': без горизонтального переполнения', ov === '' && doc.documentElement.scrollWidth <= doc.documentElement.clientWidth + 1, ov || ('sw=' + doc.documentElement.scrollWidth));
+            ick(tag + name + ': нет кнопок ниже 36px', sm.length === 0, sm.slice(0, 6).join(', '));
+            ick(tag + name + ': ни одного confirm()', wConf === 0, 'wConf=' + wConf);
+          }
+          function noRir(name) {
+            var t = doc.getElementById('app').textContent || '';
+            ick(tag + name + ': при rirEnabled=false в тексте экрана нет подстроки «RIR»', t.indexOf('RIR') === -1, t.slice(Math.max(0, t.indexOf('RIR') - 30), t.indexOf('RIR') + 30));
+          }
+          function clickFirst(sel, what) {
+            var el = doc.querySelector(sel);
+            if (!el) { ick(tag + 'кнопка найдена: ' + what + ' (' + sel + ')', false, 'selector not found'); return null; }
+            el.click();
+            return el;
+          }
+          function typeInput(el, val, pos) {
+            el.focus();
+            el.value = val;
+            try { el.setSelectionRange(pos, pos); } catch (e) {}
+            el.dispatchEvent(new w.Event('input', { bubbles: true }));
+          }
+
+          DSi.generateProgram({ fresh: true });
+          DSi.go('program');
+          ick(tag + 'program: 3 карточки режима автоадаптации (.mode-card.btn44[data-act="setAutoMode"])', qa('.mode-card.btn44[data-act="setAutoMode"]', doc).length === 3);
+          ick(tag + 'program: details.qc-box контроля качества и .ver "alpha v.1.05" на месте', !!doc.querySelector('details.qc-box') && (doc.querySelector('.ver') || {}).textContent === 'alpha ' + D.VERSION);
+          lay('program (rir=true)');
+          clickFirst('.mode-card.btn44[data-act="setAutoMode"][data-v="auto"]', 'режим auto');
+          ick(tag + 'клик setAutoMode auto переключает настройку без confirm', Si.settings.autoMode === 'auto' && wConf === 0);
+          clickFirst('.mode-card.btn44[data-act="setAutoMode"][data-v="manual"]', 'режим manual');
+          ick(tag + 'клик setAutoMode manual переключает настройку без confirm', Si.settings.autoMode === 'manual' && wConf === 0);
+          clickFirst('.mode-card.btn44[data-act="setAutoMode"][data-v="recommend"]', 'режим recommend');
+          ick(tag + 'клик setAutoMode recommend переключает настройку без confirm', Si.settings.autoMode === 'recommend' && wConf === 0);
+
+          // Рекомендации в очереди на program
+          var firstDay = Si.program.days[0];
+          Si.adaptPending = [
+            { id: 'uirec1', kind: 'reduce_volume', exId: firstDay.items[0].exId, dayKey: firstDay.key, reason: 'Тест снижения', setsDelta: 1, data: { setsDelta: 1 } },
+            { id: 'uirec2', kind: 'hold_weight', exId: firstDay.items[0].exId, dayKey: firstDay.key, reason: 'Тест удержания' }
+          ];
+          DSi.render();
+          var rvTarget = Si.program.days.filter(function (d) { return d.key === firstDay.key; })[0].items.filter(function (it) { return it.exId === firstDay.items[0].exId; })[0];
+          rvTarget.sets = 3;
+          clickFirst('[data-act="applyRec"][data-id="uirec1"]', 'применить рекомендацию');
+          ick(tag + 'applyRec кнопкой уменьшает подходы и удаляет карточку без confirm', Si.adaptPending.every(function (x) { return x.id !== 'uirec1'; }) && rvTarget.sets === 2 && wConf === 0, 'sets=' + rvTarget.sets);
+          clickFirst('[data-act="dismissRec"][data-id="uirec2"]', 'отклонить рекомендацию');
+          ick(tag + 'dismissRec кнопкой удаляет карточку и пишет в журнал без confirm', Si.adaptPending.every(function (x) { return x.id !== 'uirec2'; }) && Si.adaptLog.some(function (l) { return l.kind === 'dismiss_recommendation'; }) && wConf === 0);
+          lay('program после работы с рекомендациями');
+
+          // day
+          DSi.UI.dayKey = firstDay.key;
+          DSi.go('day');
+          var dObj = Si.program.days.filter(function (d) { return d.key === DSi.UI.dayKey; })[0] || Si.program.days[0];
+          ick(tag + 'day: .pinbtn на каждое упражнение и details.why-ex', qa('.pinbtn', doc).length === dObj.items.length && qa('details.why-ex', doc).length >= 1, 'pins=' + qa('.pinbtn', doc).length + '/' + dObj.items.length);
+          ick(tag + 'day: нижней навигации .nav нет (по контракту showNav)', qa('.nav', doc).length === 0);
+          lay('day');
+          clickFirst('.pinbtn', 'pin');
+          var pinnedNow = dObj.items[0].pinned === true || dObj.items.some(function (it) { return it.pinned; });
+          clickFirst('.pinbtn', 'pin off');
+          ick(tag + 'клик pinbtn ставит и снимает pinned без confirm', pinnedNow && !Si.program.days.filter(function (d) { return d.key === dObj.key; })[0].items.some(function (it) { return it.pinned; }) && wConf === 0);
+
+          // session через кнопку «Начать» на program
+          DSi.go('program');
+          var startBtn = doc.querySelector('[data-act="start"]');
+          ick(tag + 'program: есть кнопка запуска тренировки [data-act="start"]', !!startBtn);
+          if (startBtn) startBtn.click();
+          ick(tag + 'start из UI создаёт активную сессию и открывает session без confirm', !!Si.active && DSi.UI.route.name === 'session' && wConf === 0, 'route=' + DSi.UI.route.name);
+          // Повторный start при уже активной сессии — без confirm
+          DSi.go('program');
+          var startBtn2 = doc.querySelector('[data-act="start"]');
+          if (startBtn2) startBtn2.click();
+          ick(tag + 'start при активной сессии не вызывает confirm', wConf === 0 && !!Si.active, 'wConf=' + wConf);
+          DSi.go('session');
+
+          ick(tag + 'session: каждая строка .set ровно из 4 детей (ввод RPE/боль/заметки вне .set)', qa('.set', doc).length > 0 && qa('.set', doc).every(function (el) { return el.children.length === 4; }));
+          ick(tag + 'session minimal: кнопки cycleRir есть, cycleRpe скрыты', qa('[data-act="cycleRir"]', doc).length > 0 && qa('[data-act="cycleRpe"]', doc).length === 0);
+          clickFirst('[data-act="cycleRir"][data-si="0"][data-ri="0"]', 'cycleRir');
+          ick(tag + 'cycleRir ставит RIR 0 первым нажатием без confirm', Si.active.entries[0].rows[0].rir === 0 && wConf === 0, 'rir=' + Si.active.entries[0].rows[0].rir);
+
+          clickFirst('[data-act="entryPain"][data-si="0"]', 'entryPain on');
+          ick(tag + 'entryPain отмечает боль и показывает .badge-pain без confirm', Si.active.entries[0].pain === true && !!doc.querySelector('.badge-pain') && wConf === 0);
+          clickFirst('[data-act="entryPain"][data-si="0"]', 'entryPain off');
+          ick(tag + 'повторный entryPain снимает боль и .badge-pain без confirm', !Si.active.entries[0].pain && !doc.querySelector('.badge-pain') && wConf === 0);
+
+          clickFirst('[data-act="setActiveRecovery"][data-v="4"]', 'setActiveRecovery');
+          clickFirst('[data-act="setActiveSoreness"][data-v="2"]', 'setActiveSoreness');
+          ick(tag + 'setActiveRecovery / setActiveSoreness работают без confirm', Si.active.recovery === 4 && Si.active.soreness === 2 && wConf === 0, JSON.stringify({ r: Si.active.recovery, s: Si.active.soreness }));
+
+          var wInp = doc.querySelector('input[data-si="0"][data-ri="0"][data-k="w"]');
+          if (wInp) {
+            typeInput(wInp, '52.5', 2);
+            ick(tag + 'ввод веса в input[data-k="w"]: значение в строке, manualW=true и S.weights manual=true, фокус сохранён',
+              Si.active.entries[0].rows[0].w === 52.5 && Si.active.entries[0].manualW === true && Si.weights[Si.active.entries[0].exId] && Si.weights[Si.active.entries[0].exId].manual === true && doc.activeElement === wInp,
+              JSON.stringify({ w: Si.active.entries[0].rows[0].w, mw: Si.active.entries[0].manualW, wObj: Si.weights[Si.active.entries[0].exId] }));
+            DSi.render();
+            var wInp2 = doc.querySelector('input[data-si="0"][data-ri="0"][data-k="w"]');
+            ick(tag + 'после DSi.render() введённый вес остаётся в DOM-инпуте', !!wInp2 && Number(wInp2.value) === 52.5, wInp2 && wInp2.value);
+          } else {
+            ick(tag + 'найден input[data-k="w"]', false);
+          }
+
+          var sNote = doc.querySelector('[data-note="session"]');
+          if (sNote) {
+            typeInput(sNote, 'общая заметка', 3);
+            DSi.render();
+            var sNote2 = doc.querySelector('[data-note="session"]');
+            ick(tag + 'input [data-note="session"]: комментарий сохранён, фокус и каретка восстановлены', Si.active.comment === 'общая заметка' && doc.activeElement === sNote2 && sNote2.selectionStart === 3);
+          } else { ick(tag + 'найден data-note="session"', false); }
+
+          var exNote = doc.querySelector('[data-note="ex:0"]');
+          if (exNote) {
+            typeInput(exNote, 'заметка упр', 4);
+            DSi.render();
+            var exNote2 = doc.querySelector('[data-note="ex:0"]');
+            ick(tag + 'input [data-note="ex:0"]: комментарий упражнения сохранён, фокус и каретка на месте', Si.active.entries[0].comment === 'заметка упр' && doc.activeElement === exNote2 && exNote2.selectionStart === 4);
+          } else { ick(tag + 'найден data-note="ex:0"', false); }
+
+          lay('session minimal');
+
+          // extended RPE
+          DSi.setRirMode('extended');
+          DSi.render();
+          var rpeBtns = qa('[data-act="cycleRpe"][data-si="0"][data-ri="0"]', doc);
+          ick(tag + 'session extended: показаны кнопки cycleRpe для подходов', rpeBtns.length >= 1 && doc.querySelectorAll('[data-act="cycleRpe"]').length > 0);
+          for (var rc = 0; rc < 6; rc++) { clickFirst('[data-act="cycleRpe"][data-si="0"][data-ri="0"]', 'cycleRpe'); }
+          ick(tag + 'клики cycleRpe проходят цикл 6..10 → — без confirm', wConf === 0 && typeof Si.active.entries[0].rows[0].rpe !== 'number');
+          lay('session extended');
+
+          // rirEnabled = false — нигде подстроки RIR
+          Si.settings.rirEnabled = false;
+          DSi.render();
+          noRir('session (minimal при выкл RIR, rirMode сейчас extended)');
+
+          // Завершаем сессию (1+ отмеченный подход — confirm не нужен)
+          Si.active.entries.forEach(function (e, ei) { if (e.rows[0]) { e.rows[0].done = true; if (!e.rows[0].w) e.rows[0].w = 50; if (!e.rows[0].r) e.rows[0].r = 8; } });
+          DSi.finishSession(NOW + 3600000 + curW * 1000);
+          ick(tag + 'finishSession с отмеченными подходами не вызывает confirm и формирует summary', wConf === 0 && !!DSi.UI.summary && Si.history.length >= 1, 'hist=' + Si.history.length);
+          DSi.go('finish');
+          ick(tag + 'finish: нижней навигации .nav нет', qa('.nav', doc).length === 0);
+          noRir('finish (rirEnabled=false)');
+          lay('finish');
+
+          // history и detail
+          DSi.go('history');
+          ick(tag + 'history: .hitem присутствует, ровно 3 кнопки в .nav', qa('.hitem', doc).length >= 1 && qa('.nav button', doc).length === 3 && qa('.nav', doc).length === 1);
+          noRir('history (rirEnabled=false)');
+          lay('history');
+
+          DSi.UI.detailId = Si.history[0].id;
+          DSi.go('detail');
+          ick(tag + 'detail: button.ex-head[data-act="exOpen"] на месте', qa('button.ex-head[data-act="exOpen"]', doc).length >= 1);
+          ick(tag + 'detail: все .set и .set.ro ровно по 4 потомка', qa('.set', doc).length > 0 && qa('.set', doc).every(function (el) { return el.children.length === 4; }) && qa('.set.ro', doc).every(function (el) { return el.children.length === 4; }));
+          ick(tag + 'detail: 3 кнопки в .nav', qa('.nav button', doc).length === 3);
+          noRir('detail (rirEnabled=false)');
+          lay('detail');
+
+          clickFirst('[data-act="setHistRecovery"][data-v="3"]', 'setHistRecovery');
+          clickFirst('[data-act="setHistSoreness"][data-v="1"]', 'setHistSoreness');
+          ick(tag + 'setHistRecovery=3 и setHistSoreness=1 работают кликами без confirm', Si.history[0].recovery === 3 && Si.history[0].soreness === 1 && wConf === 0, JSON.stringify({ r: Si.history[0].recovery, s: Si.history[0].soreness }));
+
+          var h0 = Si.history[0];
+          var hpId = h0.entries[h0.entries.length - 1].exId;
+          clickFirst('[data-act="histPain"][data-id="' + hpId + '"]', 'histPain on');
+          var hasPainNow = Si.pain.indexOf(hpId) !== -1 || Si.pain.some(function (p) { return DSi.canonId(p) === DSi.canonId(hpId); });
+          clickFirst('[data-act="histPain"][data-id="' + hpId + '"]', 'histPain off');
+          var hasPainAfter = Si.pain.some(function (p) { return DSi.canonId(p) === DSi.canonId(hpId); });
+          ick(tag + 'histPain кнопкой отмечает и снимает боль без confirm и без правки подходов', hasPainNow && !hasPainAfter && wConf === 0, JSON.stringify({ hpId: hpId, pain: Si.pain }));
+
+          var hNote = doc.querySelector('[data-note="h:' + h0.id + '"]');
+          if (hNote) {
+            typeInput(hNote, 'архив заметка', 2);
+            DSi.render();
+            var hNote2 = doc.querySelector('[data-note="h:' + h0.id + '"]');
+            ick(tag + 'input [data-note="h:id"] на detail сохраняет комментарий и фокус с кареткой', h0.comment === 'архив заметка' && doc.activeElement === hNote2 && hNote2.selectionStart === 2);
+          } else { ick(tag + 'найден textarea [data-note="h:id"]', false); }
+
+          // exercise
+          DSi.UI.exId = Si.history[0].entries[0].exId;
+          DSi.UI.exBack = 'history';
+          DSi.go('exercise');
+          ick(tag + 'exercise: 3 кнопки в .nav', qa('.nav button', doc).length === 3);
+          noRir('exercise (rirEnabled=false)');
+          lay('exercise');
+
+          // adaptlog пустой и заполненный
+          var savedLog = Si.adaptLog;
+          Si.adaptLog = [];
+          DSi.go('adaptlog');
+          ick(tag + 'adaptlog пустой: состояние .empty и 0 .nav', !!doc.querySelector('.empty') && qa('.nav', doc).length === 0);
+          lay('adaptlog пустой');
+          Si.adaptLog = [{ id: 'al1', ts: NOW, kind: 'hold_weight', scenario: 'B', scenarioRu: 'Б', reason: 'Запись журнала с RIR текстом', appliedAutomatically: false, expected: 'эффект' }];
+          DSi.render();
+          ick(tag + 'adaptlog заполненный: .log-item есть и подавляет «RIR» при выключенном RIR', qa('.log-item', doc).length >= 1);
+          noRir('adaptlog с текстом RIR в reason (escNr)');
+          lay('adaptlog заполненный');
+          Si.adaptLog = savedLog;
+
+          // planhistory пустой и заполненный + restorePlanVersion кнопкой
+          var savedPH = Si.planHistory;
+          Si.planHistory = [];
+          DSi.go('planhistory');
+          ick(tag + 'planhistory пустой: .empty и 0 .nav', !!doc.querySelector('.empty') && qa('.nav', doc).length === 0);
+          lay('planhistory пустой');
+          DSi.pushPlanSnapshot('снимок 1', NOW);
+          Si.program.days[0].items[0].sets = (Si.program.days[0].items[0].sets || 3) + 1;
+          DSi.pushPlanSnapshot('снимок 2', NOW + 5000);
+          DSi.go('planhistory');
+          ick(tag + 'planhistory заполненный: кнопки restorePlanVersion есть, .nav нет', qa('[data-act="restorePlanVersion"]', doc).length >= 1 && qa('.nav', doc).length === 0);
+          Si.weights.__keepTest = { w: 61.5, r: 7 };
+          clickFirst('[data-act="restorePlanVersion"]', 'restorePlanVersion');
+          ick(tag + 'restorePlanVersion кнопкой работает без confirm и не трогает веса', wConf === 0 && Si.weights.__keepTest && Si.weights.__keepTest.w === 61.5, JSON.stringify(Si.weights.__keepTest || null));
+          lay('planhistory заполненный');
+          Si.planHistory = savedPH;
+
+          // settings — legacy контракты и новые клики
+          DSi.go('settings');
+          ick(tag + 'settings: .seg ровно 2, .met ровно 4, setGoal ровно 5',
+            qa('.seg', doc).length === 2 && qa('.met', doc).length === 4 && qa('[data-act="setGoal"]', doc).length === 5,
+            JSON.stringify({ seg: qa('.seg', doc).length, met: qa('.met', doc).length, goal: qa('[data-act="setGoal"]').length }));
+          ick(tag + 'settings: .seg[0] содержит setDays 4, .chip.btn44 setDays 5 снаружи .seg',
+            !!doc.querySelector('.seg [data-act="setDays"][data-v="4"]') && !doc.querySelector('.seg [data-act="setDays"][data-v="5"]') && !!doc.querySelector('.chip.btn44[data-act="setDays"][data-v="5"]'));
+          ick(tag + 'settings: футер содержит "версия " + D.VERSION',
+            (doc.getElementById('app').textContent || '').indexOf('версия ' + D.VERSION) !== -1);
+          ick(tag + 'settings: ровно 3 кнопки в .nav', qa('.nav button', doc).length === 3);
+          noRir('settings (rirEnabled=false)');
+          lay('settings');
+
+          clickFirst('.chip.btn44[data-act="setDays"][data-v="5"]', 'setDays 5');
+          ick(tag + 'setDays(5) кнопкой ставит 5 дней без confirm', Si.daysPerWeek === 5 && Si.program.days.length === 5 && wConf === 0, 'days=' + Si.daysPerWeek);
+          clickFirst('[data-act="setDays"][data-v="3"]', 'setDays 3');
+          ick(tag + 'setDays(3) кнопкой возвращает 3 дня без confirm', Si.daysPerWeek === 3 && Si.program.days.length === 3 && wConf === 0, 'days=' + Si.daysPerWeek);
+
+          clickFirst('[data-act="setLevel"][data-v="beginner"]', 'setLevel beginner');
+          ick(tag + 'setLevel beginner кнопкой работает без confirm', Si.level === 'beginner' && wConf === 0, 'level=' + Si.level);
+          clickFirst('[data-act="setLevel"][data-v="intermediate"]', 'setLevel intermediate');
+          ick(tag + 'setLevel intermediate кнопкой работает без confirm', Si.level === 'intermediate' && wConf === 0);
+
+          var regB4 = Si.profile.regularity;
+          clickFirst('[data-act="profileCycle"][data-field="regularity"]', 'profileCycle regularity');
+          ick(tag + 'profileCycle кнопкой меняет regularity без confirm', Si.profile.regularity !== regB4 && wConf === 0, String(Si.profile.regularity));
+
+          clickFirst('[data-act="togglePriority"][data-v="chest"]', 'togglePriority chest');
+          var pHas = (Si.priorities || []).indexOf('chest') !== -1;
+          clickFirst('[data-act="togglePriority"][data-v="chest"]', 'togglePriority chest off');
+          var pHasAfter = (Si.priorities || []).indexOf('chest') !== -1;
+          ick(tag + 'togglePriority chest переключает приоритет без confirm', pHas && !pHasAfter && wConf === 0);
+
+          ['strength', 'limitations', 'history'].forEach(function (f) {
+            var ta = doc.querySelector('[data-pnote="' + f + '"]');
+            if (!ta) { ick(tag + 'найден textarea [data-pnote="' + f + '"]', false); return; }
+            typeInput(ta, 'note-' + f, 4);
+            DSi.render();
+            var ta2 = doc.querySelector('[data-pnote="' + f + '"]');
+            ick(tag + 'input [data-pnote="' + f + '"] сохраняет текст, фокус и позицию каретки', Si.profile[f] === 'note-' + f && doc.activeElement === ta2 && ta2.selectionStart === 4, JSON.stringify({ v: Si.profile[f], sel: ta2 && ta2.selectionStart }));
+          });
+          lay('settings после кликов');
+
+          // pick
+          DSi.go('pick');
+          ick(tag + 'pick: #picklist отрисован с элементами', !!doc.getElementById('picklist') && doc.getElementById('picklist').children.length > 0);
+          var exq = doc.getElementById('exq');
+          if (exq) {
+            exq.focus();
+            exq.value = 'Жим';
+            exq.dispatchEvent(new w.Event('input', { bubbles: true }));
+            ick(tag + 'поиск #exq в pick фильтрует список и держит фокус', doc.activeElement === exq && !!doc.getElementById('picklist'));
+          }
+          lay('pick');
+
+          ick(tag + 'Math.random внутри iframe не вызывался (0 вызовов)', wRand === 0, 'wRand=' + wRand);
+          ick(tag + 'confirm внутри iframe не вызывался (0 вызовов за все сценарии)', wConf === 0, 'wConf=' + wConf);
+        }, curW);
+      }
+
+      /* ===== 9. Битый JSON в localStorage → бэкап в .corrupt.* и безопасный дефолт ===== */
+      var badRaw = '{bad json ' + Date.now() + '';
+      await iframeRun('corrupt=' + Date.now(), undefined, badRaw, function (w, DSi, Si, doc, ick) {
+        var keys = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1.corrupt.') === 0) keys.push(k);
+        }
+        ick('битый JSON: приложение поднялось с безопасными дефолтами (onboarded=false), без падения',
+          Si.onboarded === false && Array.isArray(Si.selected) && Array.isArray(Si.history) && !!doc.querySelector('#app'));
+        ick('битый JSON: сырой текст сохранён ровно в одном ключе disciplina.v1.corrupt.*',
+          keys.length === 1 && localStorage.getItem(keys[0]) === badRaw, keys.join(','));
+      }, 390);
+
+    } catch (err) {
+      ck('main исключение', false, String(err && err.stack || err));
+    } finally {
+      iframes.forEach(function (f) { try { if (f.parentNode) f.parentNode.removeChild(f); } catch (e) {} });
+      Math.random = realRandom;
+      window.confirm = realConfirm;
+      try {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1') === 0) localStorage.removeItem(k);
+        }
+        if (window.__origLS !== null) localStorage.setItem('disciplina.v1', window.__origLS);
+        Object.keys(window.__origCorrupt || {}).forEach(function (k) {
+          localStorage.setItem(k, window.__origCorrupt[k]);
+        });
+      } catch (e) {}
+    }
+
+    var fails = log.filter(function (l) { return l.indexOf('FAIL ') === 0; });
+    var title = fails.length ? 'FAIL ' + fails.length : 'PASS';
+    document.title = title;
+    document.getElementById('out').textContent =
+      'RESULT ' + title + ' (passed ' + (log.length - fails.length) + '/' + log.length + ', Math.random calls: ' + randomCalls + ', confirm calls: ' + confirmCalls + ')\n\n' +
+      (fails.length ? fails.join('\n') + '\n\n--- ALL ---\n' : '') + log.join('\n');
+  }
+
+  main();
+})();
+</script>
+</body>
+</html>

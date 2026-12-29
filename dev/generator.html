@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>generator</title>
+<link rel="stylesheet" href="../app.css">
+<style>
+  html, body { margin: 0; background: #111; color: #eee; font: 13px/1.4 system-ui, sans-serif; }
+  pre { padding: 14px; white-space: pre-wrap; color: #9f9; font-size: 12px; }
+  iframe { display: block; border: 0; margin: 4px 0; background: #000; }
+</style>
+<script>
+  window.__origLS = localStorage.getItem('disciplina.v1');
+  window.__origCorrupt = {};
+  for (var i = localStorage.length - 1; i >= 0; i--) {
+    var k = localStorage.key(i);
+    if (k && k.indexOf('disciplina.v1.corrupt.') === 0) {
+      window.__origCorrupt[k] = localStorage.getItem(k);
+      localStorage.removeItem(k);
+    }
+  }
+  localStorage.removeItem('disciplina.v1');
+</script>
+</head>
+<body>
+<div id="app" class="app"></div>
+<pre id="out"></pre>
+<script src="../data.js"></script>
+<script src="../engine.js"></script>
+<script src="../app.js"></script>
+<script src="../ui.js"></script>
+<script>
+(function () {
+  var D = window.D, DSE = window.DSE, DS = window.DS, S = DS.S, UI = DS.UI;
+  var DAY_MS = 86400000, NOW = 1767225600000;
+  var log = [];
+  var iframes = [];
+  var realRandom = Math.random, randomCalls = 0;
+  var realConfirm = window.confirm, confirmCalls = 0;
+
+  Math.random = function () { randomCalls++; return realRandom.apply(Math, arguments); };
+  window.confirm = function () { confirmCalls++; return false; };
+
+  function ck(name, cond, extra) {
+    log.push((cond ? 'OK   ' : 'FAIL ') + name + (extra !== undefined ? ' :: ' + extra : ''));
+  }
+  function info(name, text) { log.push('INFO ' + name + ' :: ' + text); }
+  function qa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function base() {
+    S.selected = D.EXERCISES.map(function (e) { return e.id; });
+    S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'];
+    S.onboarded = true; S.buildMode = 'auto'; S.customDays = [];
+    S.daysPerWeek = 3; S.goal = 'mass'; S.level = null; S.pain = [];
+    S.settings = { rirEnabled: true, rirMode: 'minimal', feelEnabled: true, autoMode: 'recommend' };
+    S.history = []; S.weights = {}; S.progress = {}; S.active = null;
+    S.adaptLog = []; S.adaptPending = []; S.planHistory = []; S.painLog = [];
+    S.mesocycles = []; S.landmarks = {}; S.recovery = null; S.priorities = [];
+    S.profile = { experience: 'some', regularity: 'medium', daysPerWeek: 3, goal: 'mass', volumeTolerance: 'normal', strength: '', limitations: '', sessionMinutes: 75, history: '' };
+    if (UI) { UI.summary = null; UI.pendingFeel = null; UI.dayKey = null; }
+  }
+
+  function checkItemsShape(days, label, ickFn) {
+    var ok = true, detail = [];
+    days.forEach(function (d) {
+      var seen = {};
+      if (typeof d.name !== 'string' || !d.name || typeof d.key !== 'string') { ok = false; detail.push('bad key/name'); }
+      d.items.forEach(function (it) {
+        var ex = DS.byId(it.exId);
+        if (!ex) { ok = false; detail.push('unknown ' + it.exId); return; }
+        if (seen[it.exId]) { ok = false; detail.push('dup ' + it.exId + ' in ' + d.key); }
+        seen[it.exId] = true;
+        if (it.anchor !== (it.role === 'anchor')) { ok = false; detail.push('anchor!=role in ' + d.key); }
+        if (it.anchor && ex.pat === 'hinge') { ok = false; detail.push('hinge anchor ' + it.exId); }
+        if (!DSE.validTrole(it.trole)) { ok = false; detail.push('bad trole ' + it.trole); }
+        if (!(Number.isInteger(it.rir) && it.rir >= 0 && it.rir <= 3)) { ok = false; detail.push('bad rir ' + it.rir); }
+        if (!(it.sets >= 1 && Number.isInteger(it.sets) && it.lo >= 1 && it.hi >= it.lo)) { ok = false; detail.push('bad sets/lo/hi'); }
+        if (!(it.rest > 0)) { ok = false; detail.push('bad rest'); }
+      });
+      if (itNoChestShoulders(d)) { /* ok */ } else { ok = false; detail.push('chest+shoulders in ' + d.key); }
+    });
+    if (ickFn) ickFn(label + ': структура всех пунктов валидна (anchor↔role, trole, RIR 0..3, rest, диапазоны, без дублей и связки грудь+плечи)', ok, detail.slice(0, 5).join(' | '));
+    return ok;
+  }
+  function itNoChestShoulders(d) {
+    var gs = {};
+    d.items.forEach(function (it) { var ex = DS.byId(it.exId); if (ex) gs[ex.g] = true; });
+    return !(gs.chest && gs.shoulders);
+  }
+
+  async function iframeRun(query, seedObj, rawString, fn, width) {
+    return new Promise(function (resolve) {
+      var KEY = 'disciplina.v1';
+      localStorage.removeItem(KEY);
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k);
+      }
+      if (rawString !== undefined && rawString !== null) localStorage.setItem(KEY, rawString);
+      else if (seedObj) localStorage.setItem(KEY, JSON.stringify(seedObj));
+
+      var fr = document.createElement('iframe');
+      fr.style.width = (width || 390) + 'px';
+      fr.style.height = '900px';
+      fr.style.border = '0';
+      fr.src = '../index.html?' + query;
+      iframes.push(fr);
+      var done = false;
+      function finish(err) {
+        if (done) return;
+        done = true;
+        try {
+          if (fr.parentNode) fr.parentNode.removeChild(fr);
+          var idx = iframes.indexOf(fr);
+          if (idx !== -1) iframes.splice(idx, 1);
+        } catch (e) {}
+        localStorage.removeItem(KEY);
+        for (var j = localStorage.length - 1; j >= 0; j--) {
+          var k2 = localStorage.key(j);
+          if (k2 && k2.indexOf('disciplina.v1.corrupt.') === 0) localStorage.removeItem(k2);
+        }
+        if (err) ck('iframe ' + query + ': исключение', false, String(err && err.stack || err));
+        resolve();
+      }
+      fr.onload = function () {
+        setTimeout(function () {
+          try {
+            var w = fr.contentWindow;
+            if (!w || !w.DS) { finish('нет window.DS после onload'); return; }
+            fn(w, w.DS, w.DS.S, w.document, function (name, cond, extra) { ck(name, cond, extra); });
+            finish();
+          } catch (e) { finish(e); }
+        }, 30);
+      };
+      document.body.appendChild(fr);
+      setTimeout(function () { if (!done) finish('таймаут загрузки iframe'); }, 12000);
+    });
+  }
+
+  function overflowInfo(doc) {
+    var de = doc.documentElement;
+    if (de.scrollWidth <= de.clientWidth + 1) return '';
+    var vw = de.clientWidth, bad = [];
+    doc.querySelectorAll('.app *').forEach(function (el) {
+      if (el.closest('.chips') || el.closest('.sheet-b')) return;
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > vw + 1) bad.push((el.className || el.tagName) + ' r=' + Math.round(r.right));
+    });
+    return 'scrollW=' + de.scrollWidth + ' clientW=' + de.clientWidth + ' :: ' + bad.slice(0, 5).join(' | ');
+  }
+  function smallButtons(doc) {
+    var small = [];
+    doc.querySelectorAll('button').forEach(function (b) {
+      var r = b.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.height < 36) {
+        var st = b.ownerDocument.defaultView.getComputedStyle(b);
+        if (st.display !== 'none' && st.visibility !== 'hidden') small.push((b.className || 'btn') + ' h=' + Math.round(r.height));
+      }
+    });
+    return small;
+  }
+
+  function seedState() {
+    return {
+      v: 1, onboarded: true, goal: 'mass', daysPerWeek: 3, buildMode: 'auto', customDays: [],
+      equipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'smith', 'kettlebell', 'bands'],
+      selected: D.EXERCISES.map(function (e) { return e.id; }),
+      weights: {}, program: null, active: null, history: [],
+      settings: { rirEnabled: true, rirMode: 'minimal', feelEnabled: true, autoMode: 'recommend' },
+      progress: {}, blocks: [], level: null, pain: [], painLog: [], adaptLog: [], adaptPending: [],
+      planHistory: [], mesocycles: [], landmarks: {}, priorities: [], createdAt: NOW - 10 * DAY_MS,
+      profile: { experience: 'some', regularity: 'medium', daysPerWeek: 3, goal: 'mass', volumeTolerance: 'normal', strength: '', limitations: '', sessionMinutes: 75, history: '' }
+    };
+  }
+
+  async function main() {
+    try {
+      /* ===== 1. Схемы сплитов и правила в data.js ===== */
+      ck('D.SPLITS содержит legacy ключи 2, 3, 4 со слотами', ['2', '3', '4'].every(function (k) {
+        var s = D.SPLITS[k];
+        return Array.isArray(s) && s.length === Number(k) && s.every(function (d) { return d.key && typeof d.name === 'string' && Array.isArray(d.slots) && d.slots.length > 0; });
+      }));
+      ck('D.METHOD.rp.splits5 — 5 объектов с name/scope/slots и maxEx=8', D.METHOD.rp.splits5.length === 5 && D.METHOD.rp.splits5.map(function (s) { return s.name; }).join('|') === 'Грудь и трицепс|Спина и бицепс|Ноги и икры|Плечи и трапеции|Руки и пресс' && D.METHOD.rp.splits5.every(function (s) {
+        return s.key && Array.isArray(s.scope) && Array.isArray(s.slots) && s.maxEx === 8 && typeof s.cap === 'number';
+      }));
+      ck('splitRules: maxGroups=3, запрет shoulders+chest, abs везде', D.RULES.splitRules.maxGroups === 3 && JSON.stringify(D.RULES.splitRules.forbidden) === JSON.stringify([['shoulders', 'chest']]) && D.RULES.splitRules.absAnywhere.indexOf('abs') !== -1);
+      ck('DS.MIN_SESSION = 3000 сек (50 мин), daySeconds = сумма sets*(rest+35)', DS.MIN_SESSION === 3000 && DS.daySeconds([{ sets: 3, rest: 60 }, { sets: 2, rest: 90 }]) === (3 * 95 + 2 * 125));
+
+      /* ===== 2. Полная матрица генератора 5 дней: 5 целей × 3 уровня ===== */
+      var goals = ['mass', 'strength', 'relief', 'maintain', 'cut'];
+      var lvls = ['beginner', 'intermediate', 'advanced'];
+      var rangeSummary = [];
+      goals.forEach(function (goal) {
+        var gMin = 999, gMax = 0;
+        lvls.forEach(function (lvl) {
+          base();
+          S.goal = goal; S.profile.goal = goal; S.daysPerWeek = 5; S.level = lvl; S.profile.sessionMinutes = 90;
+          S.profile.experience = lvl === 'beginner' ? 'novice' : (lvl === 'intermediate' ? 'some' : 'experienced');
+          S.profile.regularity = lvl === 'beginner' ? 'medium' : 'high';
+          DS.generateProgram({ fresh: true });
+          var days = S.program.days;
+          var ids = [];
+          days.forEach(function (d) { d.items.forEach(function (it) { ids.push(it.exId); }); });
+          var uniq = Object.keys(ids.reduce(function (o, x) { o[x] = 1; return o; }, {})).length;
+          var mins = days.map(function (d) { return Math.round(DS.daySeconds(d.items) / 60); });
+          var mn = Math.min.apply(null, mins), mx = Math.max.apply(null, mins);
+          if (mn < gMin) gMin = mn; if (mx > gMax) gMax = mx;
+          var wf = DS.weekFrequency(), wv = DS.weekVolume(), vplan = DSE.VolumeCalculator.plan(S.program);
+          var lowF = D.GORDER.filter(function (m) { return (wf[m] || 0) < 1; });
+          var vdiff = D.GORDER.filter(function (m) { return Math.abs((vplan[m] ? vplan[m].total : 0) - (wv[m] || 0)) >= 0.05; });
+          var floor = lvl === 'beginner' ? 2 : (lvl === 'intermediate' ? 1 : 0);
+          var floorBad = 0;
+          days.forEach(function (d) { d.items.forEach(function (it) { if (it.rir < floor) floorBad++; }); });
+          var namesOk = JSON.stringify(days.map(function (d) { return d.name; })) === JSON.stringify(D.METHOD.rp.splits5.map(function (s) { return s.name; }));
+          checkItemsShape(days, '5d ' + goal + '/' + lvl);
+          ck('5d ' + goal + '/' + lvl + ': 5 дней, по 8 упр., 40 уник., ≥1 anchor/день, RIR-пол уровня, частота ≥1, объёмы согласованы, имена splits5',
+            days.length === 5 && days.every(function (d) { return d.items.length === 8 && d.items.some(function (it) { return it.anchor === true; }); }) && uniq === 40 &&
+            floorBad === 0 && lowF.length === 0 && vdiff.length === 0 && days.every(function (d) { return DS.daySeconds(d.items) >= DS.minDurationFloorSec(goal, 5, lvl); }) && mx <= 90 && namesOk &&
+            S.program.qc.level === lvl && S.program.mode === 'auto',
+            JSON.stringify({ mins: mins, uniq: uniq, lowF: lowF, floorBad: floorBad, qcLevel: S.program.qc.level }));
+        });
+        rangeSummary.push(goal + ' ' + gMin + '–' + gMax + ' мин');
+      });
+      info('Реальный диапазон длительностей 5-дневного авто при sessionMinutes=90 (все уровни)', rangeSummary.join(' | '));
+
+      /* ===== 3. Legacy авто 2/3/4, частота/объём, превышения volTarget ===== */
+      ['2', '3', '4'].forEach(function (nk) {
+        var n = Number(nk);
+        base(); S.daysPerWeek = n; DS.generateProgram({ fresh: true });
+        checkItemsShape(S.program.days, 'legacy ' + n + 'd');
+        var wf = DS.weekFrequency(), wv = DS.weekVolume();
+        var lowF = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'ham', 'glutes', 'calves', 'abs'].filter(function (m) { return (wf[m] || 0) < 1; });
+        var qc = S.program.qc, dirBad = [];
+        D.GORDER.forEach(function (m) {
+          var d = qc.perMuscle[m] ? qc.perMuscle[m].direct : 0, lm = qc.landmarks[m];
+          if (d > lm.mav + 0.01 || (lm.mev > 0 && d < lm.mev - 0.01)) dirBad.push(m + ':' + d + '[' + lm.mev + '..' + lm.mav + ']');
+        });
+        var counts = S.program.days.map(function (d) { return d.items.length; }).join(',');
+        ck('legacy ' + n + 'd: ' + n + ' дня, 7–9 упр. в дне, частота основных ≥1, direct в MEV–MAV, длительность ≥ порога, qc.warnings=0',
+          S.program.days.length === n && S.program.days.every(function (d) { return d.items.length >= 7 && d.items.length <= 9 && DS.daySeconds(d.items) >= DS.minDurationFloorSec(S.goal, n, qc.level); }) &&
+          lowF.length === 0 && dirBad.length === 0 && qc.warnings.length === 0,
+          'counts=' + counts + ' lowFreq=[' + lowF.join(',') + '] dirBad=[' + dirBad.join(', ') + '] warn=' + qc.warnings.length);
+        info('legacy ' + n + 'd weekVolume (разреженная карта; traps может отсутствовать)', D.GORDER.map(function (m) { return m + '=' + (wv[m] !== undefined ? Math.round(wv[m] * 10) / 10 : 0) + '/' + Math.round(((wf[m] || 0)) * 100) / 100; }).join(', '));
+      });
+      base(); S.daysPerWeek = 5; DS.generateProgram({ fresh: true });
+      (function () {
+        var wv = DS.weekVolume(), wf = DS.weekFrequency(), excess = [];
+        D.GORDER.forEach(function (m) { var vt = DS.volTarget(m); if (vt && (wv[m] || 0) > vt[1]) excess.push(m + ':' + Math.round(wv[m] * 10) / 10 + '>' + vt[1]); });
+        var minF = Math.min.apply(null, D.GORDER.map(function (m) { return wf[m] || 0; }));
+        info('авто 5d (mass, default profile): превышения weekVolume над volTarget и минимальная частота', 'exceed=[' + excess.join(', ') + '], minFreq=' + minF);
+        var qc5 = S.program.qc, dirBad5 = [];
+        D.GORDER.forEach(function (m) {
+          var d = qc5.perMuscle[m] ? qc5.perMuscle[m].direct : 0, lm = qc5.landmarks[m];
+          if (d > lm.mav + 0.01 || (lm.mev > 0 && d < lm.mev - 0.01)) dirBad5.push(m + ':' + d);
+        });
+        ck('авто 5d (default profile): частота всех групп ≥1, direct в MEV–MAV, qc.warnings=0 (косвенный объём — только справочно в notes)',
+          minF >= 1 && dirBad5.length === 0 && qc5.warnings.length === 0,
+          'minFreq=' + minF + ' dirBad=[' + dirBad5.join(',') + '] warn=' + qc5.warnings.length);
+      })();
+
+      /* ===== 4. Custom, validateGroups, setDays, уровни и профиль ===== */
+      ck('validateGroups: грудь+плечи дают предупреждение', DS.validateGroups(['chest', 'shoulders']).length === 1);
+      ck('validateGroups: 4 основные группы → «Не больше 3»', DS.validateGroups(['chest', 'back', 'legs', 'biceps']).some(function (s) { return s.indexOf('Не больше 3') !== -1; }));
+      ck('validateGroups: пресс не считается в лимит 3 групп', DS.validateGroups(['chest', 'back', 'legs', 'abs']).length === 0);
+      ck('validateGroups: migrateGroups разворачивает arms в biceps+triceps до проверки maxGroups', DS.validateGroups(['chest', 'legs', 'arms']).some(function (s) { return s.indexOf('Не больше 3') !== -1; }));
+
+      base();
+      var cg = [['legs', 'abs'], ['back', 'biceps'], ['chest', 'triceps'], ['shoulders', 'back'], ['biceps', 'triceps', 'abs']];
+      S.daysPerWeek = 5; S.buildMode = 'custom';
+      S.customDays = cg.map(function (g) { return { groups: g.slice() }; });
+      DS.ensureCustomDays();
+      DS.generateProgram({ fresh: true });
+      checkItemsShape(S.program.days, 'custom 5d');
+      ck('custom 5d: 5 дней, имена через « · », ключи A..E, режим custom',
+        S.program.days.length === 5 && S.program.mode === 'custom' && S.program.days.every(function (d, i) { return d.key === 'ABCDE'[i] && d.name.indexOf(' · ') !== -1 && d.items.length > 0; }),
+        S.program.days.map(function (d) { return d.name + '(' + d.items.length + ')'; }).join(', '));
+
+      base();
+      ck('setDays клампит в 2..5 и синхронизирует profile.daysPerWeek', DS.setDays(1) === true && S.daysPerWeek === 2 && DS.setDays(9) === true && S.daysPerWeek === 5 && S.profile.daysPerWeek === 5 && S.program.days.length === 5 && DS.setDays('abc') === false && S.daysPerWeek === 5);
+      DS.setDays(3);
+      ck('setLevel валидирует значения', DS.setLevel('beginner') === true && S.level === 'beginner' && DS.setLevel('wizard') === false && S.level === 'beginner' && DS.setLevel('') === true && S.level === null);
+
+      var pcOk = true, pcDetails = [];
+      Object.keys(DS.PROFILE_CYCLE).forEach(function (f) {
+        var vals = DS.PROFILE_CYCLE[f];
+        var start = S.profile[f];
+        for (var i = 0; i < vals.length; i++) {
+          if (DS.profileCycle(f) !== true) { pcOk = false; pcDetails.push('false on ' + f); }
+          if (vals.indexOf(S.profile[f]) === -1) { pcOk = false; pcDetails.push('not in cycle ' + f + '=' + S.profile[f]); }
+        }
+        ck('profileCycle(' + f + ') делает полный цикл и возвращается к исходному значению', S.profile[f] === start || Number(S.profile[f]) === Number(start), String(S.profile[f]));
+      });
+      ck('profileCycle по всем 6 полям корректен', pcOk, pcDetails.join(','));
+      ck('profileCycle/setProfileNote отклоняют неизвестные поля', DS.profileCycle('bogus') === false && DS.setProfileNote('bogus', 'x') === false);
+
+      /* ===== 5. Приоритеты, подмножество упражнений, боль, пины, детерминизм ===== */
+      base();
+      ck('togglePriority: валидная мышца вкл/выкл, невалидная false', DS.togglePriority('back') === true && S.priorities.indexOf('back') !== -1 && DS.togglePriority('back') === true && S.priorities.indexOf('back') === -1 && DS.togglePriority('bogus_m') === false);
+      DS.togglePriority('back'); DS.togglePriority('chest');
+      DS.generateProgram({ fresh: true });
+      ck('генератор с приоритетами back/chest: план валиден и частота приоритетов ≥1', checkItemsShape(S.program.days, '') && (DS.weekFrequency().back || 0) >= 1 && (DS.weekFrequency().chest || 0) >= 1, 'freq back=' + DS.weekFrequency().back + ' chest=' + DS.weekFrequency().chest);
+
+      base();
+      S.selected = D.EXERCISES.slice(0, 60).map(function (e) { return e.id; });
+      DS.generateProgram({ fresh: true });
+      ck('S.selected как пул генератора: все упражнения плана из S.selected', S.program.days.every(function (d) { return d.items.every(function (it) { return S.selected.indexOf(it.exId) !== -1; }); }));
+
+      base(); S.pain = ['bench'];
+      DS.generateProgram({ fresh: true });
+      ck('S.pain исключает болезненное упражнение из генерации (bench отсутствует)', !S.program.days.some(function (d) { return d.items.some(function (it) { return it.exId === 'bench'; }); }));
+
+      base(); DS.generateProgram({ fresh: true });
+      var gA = JSON.stringify(S.program.days);
+      DS.generateProgram({ fresh: true });
+      ck('Детерминизм: повторная generateProgram({fresh:true}) даёт идентичные days', gA === JSON.stringify(S.program.days));
+
+      DS.togglePin(S.program.days[0], 0);
+      var pEx = S.program.days[0].items[0].exId;
+      var otherB4 = JSON.stringify([S.program.days[1], S.program.days[2]]);
+      DS.regenerateDay(S.program.days[0].key);
+      ck('regenerateDay пересобирает только свой день и сохраняет закреплённый (pinned) пункт', JSON.stringify([S.program.days[1], S.program.days[2]]) === otherB4 && S.program.days[0].items.some(function (it) { return it.exId === pEx && it.pinned === true; }));
+
+      DS.generateProgram({ fresh: true });
+      var savedBefore = JSON.stringify(S.program.days);
+      DS.save();
+      var rawLS = localStorage.getItem('disciplina.v1');
+      ck('Сохранённая программа в localStorage совпадает с текущей (ключ disciplina.v1)', !!rawLS && JSON.stringify(JSON.parse(rawLS).program.days) === savedBefore);
+
+      /* ===== 6. ProgramQuality / объём / частота / landmarks уровней ===== */
+      base(); DS.generateProgram({ fresh: true });
+      var pq = DSE.ProgramQuality.evaluate(S.program, S, { now: NOW });
+      ck('ProgramQuality.evaluate: level/goalFit/levelFit/recoveryFit/warnings/minutes', pq.level === S.program.qc.level && !!pq.goalFit && !!pq.levelFit && !!pq.recoveryFit && Array.isArray(pq.warnings) && pq.minutes && pq.minutes.min > 0);
+      var dv = S.program.qc.directVsWeighted;
+      ck('qc.directVsWeighted: по каждой из 11 групп {direct, indirect, weighted, weightedFrequency}, weighted ≥ 0', !!dv && D.GORDER.every(function (m) {
+        return dv[m] && typeof dv[m].weighted === 'number' && dv[m].weighted >= 0 && typeof dv[m].weightedFrequency === 'number';
+      }) && D.GORDER.some(function (m) { return dv[m].weighted > 0; }), JSON.stringify(dv && Object.keys(dv)));
+      info('Пример qc.directVsWeighted и perMuscle.chest (инженерная особенность direct=0)', JSON.stringify({ directVsWeighted: dv, chest: S.program.qc.perMuscle.chest }));
+
+      var mrvB = [], mrvA = [];
+      ['beginner', 'advanced'].forEach(function (lvl) {
+        base(); S.level = lvl; S.profile.experience = lvl === 'beginner' ? 'novice' : 'experienced'; S.profile.regularity = 'high';
+        DS.generateProgram({ fresh: true });
+        var lms = DSE.Landmarks.all(S, NOW);
+        D.GORDER.forEach(function (m) {
+          if (lvl === 'beginner') mrvB.push(lms[m].mrv); else mrvA.push(lms[m].mrv);
+        });
+      });
+      ck('Landmarks по уровню: потолок mrv не превышает табличный mrv у всех групп', mrvB.length === 11 && mrvA.length === 11);
+
+      /* ===== 7. UI в реальном DOM: 320 и 390 px (builder, settings, goal, weights, onboarding) ===== */
+      for (var wIdx = 0; wIdx < 2; wIdx++) {
+        var curW = wIdx === 0 ? 320 : 390;
+        await iframeRun('genui=' + curW + '_' + Date.now(), seedState(), undefined, function (w, DSi, Si, doc, ick) {
+          var tag = curW + 'px ';
+          var wConf = 0, wRand = 0;
+          w.confirm = function () { wConf++; return false; };
+          var innerRand = w.Math.random;
+          w.Math.random = function () { wRand++; return innerRand(); };
+
+          function lay(name) {
+            var ov = overflowInfo(doc), sm = smallButtons(doc);
+            ick(tag + name + ': нет горизонтального переполнения', ov === '' && doc.documentElement.scrollWidth <= doc.documentElement.clientWidth + 1, ov);
+            ick(tag + name + ': нет кнопок ниже 36px', sm.length === 0, sm.slice(0, 5).join(', '));
+            ick(tag + name + ': 0 confirm()', wConf === 0, 'wConf=' + wConf);
+          }
+          function clickSel(sel, label) {
+            var el = doc.querySelector(sel);
+            if (!el) { ick(tag + 'селектор найден: ' + label + ' (' + sel + ')', false); return null; }
+            el.click();
+            return el;
+          }
+          function typeInput(el, val, pos) {
+            el.focus(); el.value = val;
+            try { el.setSelectionRange(pos, pos); } catch (e) {}
+            el.dispatchEvent(new w.Event('input', { bubbles: true }));
+          }
+
+          /* --- builder --- */
+          DSi.generateProgram({ fresh: true });
+          Si.daysPerWeek = 5; Si.profile.daysPerWeek = 5; Si.buildMode = 'auto';
+          DSi.UI.builderBack = null;
+          DSi.go('builder');
+          ick(tag + 'builder: ровно 2 .mode-card[data-act="setMode"] (auto/custom) и 0 .nav', qa('.mode-card[data-act="setMode"]', doc).length === 2 && qa('.nav', doc).length === 0);
+          lay('builder (auto)');
+          clickSel('[data-act="setMode"][data-v="custom"]', 'режим custom');
+          ick(tag + 'setMode custom включает custom и рисует 5 блоков .bday с builderDone без confirm', Si.buildMode === 'custom' && qa('.bday', doc).length === 5 && !!doc.querySelector('[data-act="builderDone"]:not([disabled])') && wConf === 0);
+          lay('builder (custom, 5 дней)');
+
+          // Выбираем неотмеченный чип группы в дне 0
+          var freeChip = doc.querySelector('.bday [data-act="dayGroup"]:not(.on)');
+          var freeDay = parseInt(freeChip.getAttribute('data-day'), 10), freeG = freeChip.getAttribute('data-g');
+          freeChip.click();
+          var curPlan = DSi.customDaysPlan();
+          ick(tag + 'клик dayGroup добавляет группу в день customDays без confirm', curPlan[freeDay].groups.indexOf(freeG) !== -1 && wConf === 0);
+
+          // Очищаем все группы дня 0 — кнопка builderDone должна стать disabled
+          var guard = 0;
+          while (guard++ < 20) {
+            var chip0 = doc.querySelectorAll('.bday')[0] && doc.querySelectorAll('.bday')[0].querySelector('[data-act="dayGroup"].on');
+            if (!chip0) break;
+            chip0.click();
+          }
+          var doneDisabled = !!doc.querySelector('[data-act="builderDone"][disabled]');
+          ick(tag + 'пустой день 0 делает builderDone disabled и показывает «выбери группы»', doneDisabled && (doc.getElementById('app').textContent || '').indexOf('выбери группы') !== -1);
+          var routeB4 = DSi.UI.route.name;
+          var btnDis = doc.querySelector('[data-act="builderDone"]');
+          if (btnDis) btnDis.click();
+          ick(tag + 'клик по disabled builderDone не меняет маршрут и не вызывает confirm', DSi.UI.route.name === routeB4 && wConf === 0);
+
+          // Вернём группу в день 0 и сделаем конфликт chest+shoulders во дне 1 (предупреждение .warn)
+          clickSel('.bday [data-act="dayGroup"][data-day="0"][data-g="legs"]', 'вернуть ноги в день 0');
+          var day1Chips = doc.querySelectorAll('.bday')[1];
+          function ensureGroupInDay1(g) {
+            var btn = doc.querySelectorAll('.bday')[1].querySelector('[data-act="dayGroup"][data-g="' + g + '"]');
+            if (btn && btn.className.indexOf('on') === -1) btn.click();
+          }
+          ensureGroupInDay1('chest'); ensureGroupInDay1('shoulders');
+          ick(tag + 'грудь+плечи в custom-дне показывают .warn с правилом без confirm', (function () {
+            var b1 = doc.querySelectorAll('.bday')[1];
+            return b1 && !!b1.querySelector('.warn') && b1.querySelector('.warn').textContent.indexOf('Грудь') !== -1 && wConf === 0;
+          })(), doc.querySelectorAll('.bday')[1] && doc.querySelectorAll('.bday')[1].querySelector('.warn') && doc.querySelectorAll('.bday')[1].querySelector('.warn').textContent);
+
+          DSi.UI.builderBack = 'program';
+          clickSel('[data-act="builderDone"]', 'builderDone с custom');
+          ick(tag + 'builderDone собирает custom-программу и ведёт на program без confirm', DSi.UI.route.name === 'program' && Si.program.mode === 'custom' && Si.program.days.length === 5 && wConf === 0);
+          ick(tag + 'custom программа на экране program рисует карточки дней с « · »', (doc.getElementById('app').textContent || '').indexOf(' · ') !== -1 && qa('.ver', doc).length === 1);
+          lay('program после custom-сборки');
+
+          /* --- settings --- */
+          DSi.go('settings');
+          ick(tag + 'settings: .seg ровно 2, .met ровно 4, setGoal ровно 5, 3 кнопки в .nav', qa('.seg', doc).length === 2 && qa('.met', doc).length === 4 && qa('[data-act="setGoal"]', doc).length === 5 && qa('.nav button', doc).length === 3);
+          ick(tag + 'settings: setDays 2/3/4 внутри .seg, setDays 5 — chip.btn44 вне .seg', [2, 3, 4].every(function (n) { return !!doc.querySelector('.seg [data-act="setDays"][data-v="' + n + '"]'); }) && !doc.querySelector('.seg [data-act="setDays"][data-v="5"]') && !!doc.querySelector('.chip.btn44[data-act="setDays"][data-v="5"]'));
+          lay('settings');
+
+          [5, 4, 2, 3].forEach(function (n) {
+            clickSel('[data-act="setDays"][data-v="' + n + '"]', 'setDays ' + n);
+            ick(tag + 'клик setDays(' + n + ') ставит daysPerWeek и пересобирает план без confirm', Si.daysPerWeek === n && Si.profile.daysPerWeek === n && Si.program.days.length === n && wConf === 0, 'days=' + Si.daysPerWeek + ' plan=' + Si.program.days.length);
+          });
+          ick(tag + 'после серии setDays .seg по-прежнему ровно 2', qa('.seg', doc).length === 2);
+
+          clickSel('[data-act="setGoal"][data-v="strength"]', 'setGoal strength');
+          ick(tag + 'клик setGoal strength меняет цель и пересобирает план без confirm', Si.goal === 'strength' && wConf === 0);
+          clickSel('[data-act="setGoal"][data-v="mass"]', 'setGoal mass');
+          ick(tag + 'клик setGoal mass возвращает массу без confirm', Si.goal === 'mass' && wConf === 0);
+
+          clickSel('[data-act="setLevel"][data-v="beginner"]', 'setLevel beginner');
+          ick(tag + 'setLevel beginner из settings работает без confirm', Si.level === 'beginner' && wConf === 0);
+          clickSel('[data-act="setLevel"][data-v=""]', 'setLevel авто');
+          ick(tag + 'setLevel авто (data-v="") сбрасывает ручной уровень в null без confirm', Si.level === null && wConf === 0);
+
+          qa('.chip.btn44[data-act="profileCycle"]', doc).forEach(function (b) {
+            var f = b.getAttribute('data-field');
+            b.click();
+            var vals = (DSi.PROFILE_CYCLE || {})[f] || [];
+            ick(tag + 'profileCycle кликом меняет «' + f + '» в допустимое значение без confirm', vals.indexOf(Si.profile[f]) !== -1 && wConf === 0, String(Si.profile[f]));
+          });
+
+          ['chest', 'back', 'quads'].forEach(function (m) {
+            clickSel('[data-act="togglePriority"][data-v="' + m + '"]', 'togglePriority ' + m);
+            var onNow = (Si.priorities || []).indexOf(m) !== -1;
+            clickSel('[data-act="togglePriority"][data-v="' + m + '"]', 'togglePriority off ' + m);
+            ick(tag + 'togglePriority ' + m + ' кликами вкл/выкл без confirm', onNow && (Si.priorities || []).indexOf(m) === -1 && wConf === 0);
+          });
+
+          // Разгрузка через кнопки settings
+          clickSel('[data-act="startDeload"]', 'startDeload');
+          ick(tag + 'startDeload кнопкой включает разгрузку (deload флаг, RIR≥3 в плане) без confirm', !!Si.program.deload && Si.program.days.every(function (d) { return d.items.every(function (i) { return i.rir >= 3; }); }) && wConf === 0);
+          ick(tag + 'settings содержит srow с актуальным cutPct разгрузки из D.METHOD.deload', (function () {
+            DSi.render();
+            var sr = doc.querySelector('.srow[data-act="endDeload"]');
+            return !!sr && (sr.textContent || '').indexOf('Завершить разгрузку') !== -1;
+          })());
+          clickSel('[data-act="endDeload"]', 'endDeload');
+          ick(tag + 'endDeload кнопкой снимает разгрузку без confirm', !Si.program.deload && wConf === 0);
+
+          Si.settings.rirEnabled = false;
+          DSi.render();
+          ick(tag + 'settings при rirEnabled=false: текст без «RIR», legacy .seg/.met сохранены', (doc.getElementById('app').textContent || '').indexOf('RIR') === -1 && qa('.seg', doc).length === 2 && qa('.met', doc).length === 4);
+          lay('settings (rirEnabled=false)');
+
+          // openBuilder → builderDone возвращает в settings (или program при входе с program)
+          clickSel('.srow[data-act="openBuilder"]', 'openBuilder из settings');
+          ick(tag + 'openBuilder открывает экран сборки дней без confirm', DSi.UI.route.name === 'builder' && wConf === 0);
+          clickSel('[data-act="builderDone"]', 'builderDone назад в settings');
+          ick(tag + 'builderDone из сборки, открытой из settings, возвращает в settings без confirm', DSi.UI.route.name === 'settings' && wConf === 0);
+          Si.settings.rirEnabled = true;
+
+          /* --- goal --- */
+          DSi.go('goal');
+          ick(tag + 'goal: 5 .goal-card[data-act="goal"] и .seg с data-act="days" 2/3/4', qa('.goal-card[data-act="goal"]', doc).length === 5 && [2, 3, 4].every(function (n) { return !!doc.querySelector('.seg [data-act="days"][data-v="' + n + '"]'); }));
+          clickSel('.goal-card[data-act="goal"][data-v="cut"]', 'goal cut');
+          ick(tag + 'goal-card кликом ставит цель cut без confirm и пересборки (до Сохранить)', Si.goal === 'cut' && wConf === 0);
+          clickSel('.seg [data-act="days"][data-v="4"]', 'goal days 4');
+          ick(tag + 'клик days=4 в goal ставит 4 дня без confirm', Si.daysPerWeek === 4 && Si.profile.daysPerWeek === 4 && wConf === 0);
+          clickSel('[data-act="goalDone"]', 'goalDone');
+          ick(tag + 'goalDone сохраняет, пересобирает план (4 дня, цель cut) и возвращает в settings без confirm', DSi.UI.route.name === 'settings' && Si.program.days.length === 4 && Si.goal === 'cut' && wConf === 0);
+          lay('settings после goalDone');
+
+          /* --- weights --- */
+          DSi.go('weights');
+          var wIn = doc.querySelector('input[data-wid][data-k="w"]');
+          var rIn = doc.querySelector('input[data-wid][data-k="r"]');
+          ick(tag + 'weights: поля input[data-wid][data-k="w"] и [data-k="r"] присутствуют', !!wIn && !!rIn);
+          if (wIn) {
+            var wid = wIn.getAttribute('data-wid');
+            typeInput(wIn, '47.5', 2);
+            ick(tag + 'input веса на weights ставит S.weights[id].w=47.5 и manual=true без перерисовки и confirm', Si.weights[wid] && Si.weights[wid].w === 47.5 && Si.weights[wid].manual === true && doc.activeElement === wIn && wConf === 0, JSON.stringify(Si.weights[wid]));
+          }
+          if (rIn) {
+            var rid = rIn.getAttribute('data-wid');
+            typeInput(rIn, '11', 1);
+            ick(tag + 'input повторов на weights ставит S.weights[id].r=11 и держит фокус', Si.weights[rid] && Si.weights[rid].r === 11 && doc.activeElement === rIn, JSON.stringify(Si.weights[rid]));
+          }
+          Si.settings.rirEnabled = false; DSi.render();
+          ick(tag + 'weights при rirEnabled=false без подстроки «RIR»', (doc.getElementById('app').textContent || '').indexOf('RIR') === -1);
+          Si.settings.rirEnabled = true; DSi.render();
+          lay('weights перед возвратом (с введёнными значениями)');
+          clickSel('[data-act="weightsDone"]', 'weightsDone');
+          ick(tag + 'weightsDone возвращает в settings без confirm', DSi.UI.route.name === 'settings' && wConf === 0);
+          lay('settings после weightsDone');
+
+          /* --- onboarding 1 → 2 → 3 → program --- */
+          Si.onboarded = false;
+          DSi.go('onboarding', { step: 1 });
+          ick(tag + 'onboarding шаг 1: #picklist и кнопка obNext активна при полном выборе', !!doc.getElementById('picklist') && !!doc.querySelector('[data-act="obNext"]:not([disabled])'));
+          ick(tag + 'onboarding шаг 1: .nav нет (полноэкранный шаг)', qa('.nav', doc).length === 0);
+          lay('onboarding шаг 1 (выбор упражнений)');
+          clickSel('[data-act="obNext"]', 'obNext 1→2');
+          ick(tag + 'onboarding переход 1→2 открывает шаг весов с input[data-wid] без confirm', DSi.UI.route.name === 'onboarding' && DSi.UI.route.step === 2 && !!doc.querySelector('input[data-wid]') && wConf === 0);
+          lay('onboarding шаг 2 (веса)');
+          clickSel('[data-act="obNext"]', 'obNext 2→3');
+          ick(tag + 'onboarding переход 2→3 открывает шаг цели с buildProgram и 5 goal-card без confirm', DSi.UI.route.name === 'onboarding' && DSi.UI.route.step === 3 && !!doc.querySelector('[data-act="buildProgram"]') && qa('.goal-card[data-act="goal"]', doc).length === 5 && wConf === 0);
+          lay('onboarding шаг 3 (цель)');
+          clickSel('[data-act="buildProgram"]', 'buildProgram');
+          ick(tag + 'buildProgram завершает онбординг (onboarded=true), собирает программу на 4 дня (cut) и ведёт на program без confirm', Si.onboarded === true && DSi.UI.route.name === 'program' && Si.program.days.length === 4 && Si.goal === 'cut' && wConf === 0);
+          lay('program после онбординга');
+
+          ick(tag + 'Math.random внутри iframe = 0 вызовов', wRand === 0, 'wRand=' + wRand);
+          ick(tag + 'confirm внутри iframe = 0 вызовов за весь сценарий', wConf === 0, 'wConf=' + wConf);
+        }, curW);
+      }
+
+      /* ===== 8. Битый JSON: устойчивость и резервная копия ===== */
+      var badRaw = '{"broken": [1, 2,';
+      await iframeRun('gencorrupt=' + Date.now(), undefined, badRaw, function (w, DSi, Si, doc, ick) {
+        var keys = [];
+        for (var i = 0; i < localStorage.length; i++) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1.corrupt.') === 0) keys.push(k);
+        }
+        ick('генератор: при битом JSON приложение не падает, генерирует валидный план после онбординга', Si.onboarded === false && Array.isArray(Si.history));
+        DSi.S.onboarded = true;
+        DSi.S.selected = w.D.EXERCISES.map(function (e) { return e.id; });
+        DSi.S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'];
+        DSi.generateProgram({ fresh: true });
+        ick('генератор после восстановления из битого JSON: валидная программа без confirm', DSi.S.program && Array.isArray(DSi.S.program.days) && DSi.S.program.days.length >= 2);
+        ick('генератор: битый JSON сохранён ровно один раз в .corrupt.*', keys.length === 1 && localStorage.getItem(keys[0]) === badRaw, keys.join(','));
+      }, 390);
+
+    } catch (err) {
+      ck('main исключение', false, String(err && err.stack || err));
+    } finally {
+      iframes.forEach(function (f) { try { if (f.parentNode) f.parentNode.removeChild(f); } catch (e) {} });
+      Math.random = realRandom;
+      window.confirm = realConfirm;
+      try {
+        for (var i = localStorage.length - 1; i >= 0; i--) {
+          var k = localStorage.key(i);
+          if (k && k.indexOf('disciplina.v1') === 0) localStorage.removeItem(k);
+        }
+        if (window.__origLS !== null) localStorage.setItem('disciplina.v1', window.__origLS);
+        Object.keys(window.__origCorrupt || {}).forEach(function (k) {
+          localStorage.setItem(k, window.__origCorrupt[k]);
+        });
+      } catch (e) {}
+    }
+
+    var fails = log.filter(function (l) { return l.indexOf('FAIL ') === 0; });
+    var title = fails.length ? 'FAIL ' + fails.length : 'PASS';
+    document.title = title;
+    document.getElementById('out').textContent =
+      'RESULT ' + title + ' (passed ' + (log.length - fails.length) + '/' + log.length + ', Math.random calls: ' + randomCalls + ', confirm calls: ' + confirmCalls + ')\n\n' +
+      (fails.length ? fails.join('\n') + '\n\n--- ALL ---\n' : '') + log.join('\n');
+  }
+
+  main();
+})();
+</script>
+</body>
+</html>

@@ -1,10 +1,11 @@
 /* Disciplina — офлайн-кэш оболочки */
-var CACHE = 'disciplina-v23';
+var CACHE = 'disciplina-v26';
 var FILES = [
   './',
   'index.html',
   'app.css',
   'data.js',
+  'engine.js',
   'app.js',
   'ui.js',
   'manifest.webmanifest',

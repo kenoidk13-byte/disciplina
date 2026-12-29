@@ -6,6 +6,16 @@
   var app = document.getElementById('app');
 
   function haptic(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+  function txtNoRir(s) {
+    s = String(s == null ? '' : s);
+    return S.settings && S.settings.rirEnabled === false ? s.replace(/RIR/g, 'запас') : s;
+  }
+  function escNr(s) { return DS.esc(txtNoRir(s)); }
+  function fmtProfileVal(v) {
+    if (v === null || v === undefined || v === '') return 'авто';
+    var map = { novice: 'новичок', some: 'немного опыта', experienced: 'опытный', low: 'низкая/низкая', medium: 'средняя', high: 'высокая', normal: 'обычная', mass: 'масса', strength: 'сила', relief: 'рельеф', maintain: 'поддержка', cut: 'сушка' };
+    return map[v] !== undefined ? map[v] : String(v);
+  }
 
   /* iOS включает :active только если на странице есть touch-обработчик */
   document.addEventListener('touchstart', function () {}, { passive: true });
@@ -26,6 +36,8 @@
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M6 11l6 6 6-6M4 20h16"/></svg>',
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V8M6 13l6-6 6 6M4 4h16"/></svg>'
   };
+
+  IC.pin = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/></svg>';
 
   function nav() {
     var r = UI.route.name;
@@ -88,7 +100,7 @@
       var issues = DS.validateGroups(d.groups);
       var warn = issues.length ? '<p class="warn">' + DS.esc(issues.join(' ')) + '</p>' : '';
       return '<div class="bday ' + (d.groups.length ? '' : 'empty') + '">' +
-        '<div class="bday-h"><span class="bday-k">' + 'ABCD'[i] + '</span><b>' + DS.esc(name) + '</b>' +
+        '<div class="bday-h"><span class="bday-k">' + 'ABCDE'[i] + '</span><b>' + DS.esc(name) + '</b>' +
         (d.groups.length ? '' : '<i>выбери группы</i>') + '</div>' +
         '<div class="chips">' + chips + '</div>' + warn + '</div>';
     }).join('');
@@ -124,7 +136,7 @@
   function filteredExercises() {
     var f = curFilter();
     return D.EXERCISES.filter(function (e) {
-      return DS.isAvailable(e) && inFilter(e, f) && matchesQuery(e);
+      return DS.isAvailable(e) && DS.isPainFree(e) && inFilter(e, f) && matchesQuery(e);
     });
   }
 
@@ -275,7 +287,7 @@
       var ex = DS.byId(it.exId);
       if (!ex) return '';
       var w = DS.weightFor(it.exId);
-      return '<li><span class="ex-n">' + DS.esc(ex.n) + '</span>' +
+      return '<li><span class="ex-n">' + (it.anchor ? '<span class="anchor-tag">якорь</span>' : '') + DS.esc(ex.n) + '</span>' +
         '<span class="ex-w">' + it.sets + '×' + it.lo + '–' + it.hi + ' · <b>' + DS.kg(w) + '</b></span></li>';
     }).join('');
 
@@ -293,7 +305,45 @@
       '</div></article>';
   }
 
+  function volTabs() {
+    var cur = UI.volView || 'plan';
+    function b(v, label) {
+      return '<button type="button" class="chip' + (cur === v ? ' on' : '') + '" data-act="volView" data-v="' + v + '">' + label + '</button>';
+    }
+    return '<div class="vol-tabs">' + b('plan', 'План недели') + b('fact7', 'Факт за 7 дней') + b('block', 'Факт блока') + '</div>';
+  }
+
   function volumePanel() {
+    var mode = UI.volView || 'plan';
+    if (mode === 'fact7' || mode === 'block') {
+      if (!S.program || !window.DSE) return '';
+      var rep = window.DSE.VolumeCalculator.report(S, Date.now());
+      var rows2 = [], norm2 = 0, total2 = 0;
+      D.GORDER.forEach(function (m) {
+        var pm = rep.plan[m] || { total: 0 };
+        var mm = rep.muscles[m] || { fact7: { total: 0 }, blockWeeklyTotal: 0 };
+        if (m === 'traps' && !(pm.total > 0) && !(mm.fact7.total > 0)) return;
+        var t = DS.volTarget(m);
+        var v = mode === 'fact7' ? (mm.fact7.total || 0) : (mm.blockWeeklyTotal || 0);
+        total2++;
+        var st = v < t[0] ? 'low' : v > t[1] ? 'high' : 'ok';
+        if (st === 'ok') norm2++;
+        var pct = Math.max(3, Math.min(100, (v / t[1]) * 100));
+        rows2.push('<div class="volrow ' + st + '">' +
+          '<span class="vol-n">' + D.GROUP[m] + '<i>план ' + Math.round(pm.total || 0) + '</i></span>' +
+          '<span class="vol-bar"><i style="width:' + pct.toFixed(1) + '%"></i></span>' +
+          '<span class="vol-v">' + Math.round(v) + '</span>' +
+          '<span class="vol-t">' + t[0] + '–' + t[1] + '</span></div>');
+      });
+      if (!rows2.length) return '';
+      return '<details class="vol vol-fact" open><summary><span class="eyebrow">' +
+        (mode === 'fact7' ? 'Объём: факт за 7 дней' : 'Объём: факт блока (в нед.)') + '</span>' +
+        '<span class="vol-sum' + (norm2 === total2 ? ' ok' : '') + '">' + norm2 + ' из ' + total2 + ' в норме</span></summary>' +
+        '<div class="vol-body">' + volTabs() + rows2.join('') +
+        '<p class="hint">' + escNr(window.DSE.VolumeCalculator.note(S, Date.now())) + '</p>' +
+        '<p class="hint">Считаются только выполненные подходы (прямая и косвенная работа). План объёма автоматически не повышается.</p>' +
+        '</div></details>';
+    }
     var vol = DS.weekVolume();
     var freq = DS.weekFrequency();
     var rows = [], norm = 0, total = 0;
@@ -314,41 +364,139 @@
     if (!rows.length) return '';
     return '<details class="vol" open><summary><span class="eyebrow">Объём недели</span>' +
       '<span class="vol-sum' + (norm === total ? ' ok' : '') + '">' + norm + ' из ' + total + ' в норме</span></summary>' +
-      '<div class="vol-body">' + rows.join('') +
-      '<p class="hint">Подходы на мышцу за неделю, косвенная работа от базы учтена. Ориентир 10–20; при 2 днях цель ниже, чтобы уложиться в 50–70 минут. × — сколько раз мышца нагружается за неделю.</p>' +
+      '<div class="vol-body">' + volTabs() + rows.join('') +
+      '<p class="hint">Подходы на мышцу за неделю, косвенная работа от базы учтена. Ориентир 10–20; при 2 днях цель ниже, чтобы уложиться в 50–70 минут. × — сколько раз мышца нагружается за неделю. Переключись на «Факт», чтобы сравнить с выполненными подходами.</p>' +
       '</div></details>';
+  }
+
+  function deloadButtons() {
+    return '<div class="note-actions">' +
+      '<button class="btn ghost sm" data-act="acceptDeload">Начать разгрузку</button>' +
+      '<button class="btn ghost sm" data-act="postponeDeload">Отложить</button>' +
+      '<button class="btn ghost sm" data-act="declineDeload">Отклонить</button>' +
+      '</div>';
   }
 
   function deloadNote() {
     var d = DS.deloadState();
     if (d) {
+      var pct = d.pct || D.METHOD.deload.cutPct;
       return '<div class="note note-col"><div><b>' +
         (d.active ? 'Разгрузочная неделя.' : 'Разгрузка закончена.') + '</b> ' +
         (d.active
-          ? 'Подходы срезаны на 40%. Это снимает накопленную усталость — мышцы не теряются.'
-          : 'Прошла неделя. Верни рабочий объём и продолжай прогрессию.') +
+          ? txtNoRir('Подходы срезаны на ' + pct + '% (диапазон 30–50%), RIR не ниже ' + D.METHOD.deload.minRir + '. Это снимает накопленную усталость — веса, история и якоря сохраняются.')
+          : 'Прошла неделя. Верни рабочий объём и продолжай двойную прогрессию.') +
         '</div><div class="note-actions">' +
-        '<button class="btn ghost sm" data-act="endDeload">Вернуть объём</button>' +
+        '<button class="btn ghost sm" data-act="endDeload">' + (d.active ? 'Вернуть объём сейчас' : 'Вернуть объём') + '</button>' +
         '</div></div>';
     }
     if (DS.needsDeload()) {
-      return '<div class="note note-col"><div><b>6 недель.</b> Пора разгрузиться: срежем подходы на 40% на неделю. Веса и история сохранятся.</div>' +
-        '<div class="note-actions"><button class="btn ghost sm" data-act="startDeload">Разгрузить на неделю</button></div></div>';
+      var ev = window.DSE.DeloadEngine.evaluate(S, Date.now());
+      return '<div class="note note-col"><div><b>Накопилась усталость — рекомендуем разгрузку.</b> ' +
+        escNr((ev.reasons || []).join(' ')) +
+        ' Предлагаем минус ' + D.METHOD.deload.cutPct + '% подходов на неделю (30–50%). Веса, история и основные упражнения не меняются. Решение за тобой.' +
+        '</div>' + deloadButtons() + '</div>';
     }
     return '';
   }
 
   function reviewNote() {
     if (!DS.needsReview()) return '';
-    return '<div class="note note-col"><div><b>Пора обновить план.</b> Прошло ' +
-      D.RULES.progression.reviewWeeks + ' недель — по методике сайта после этого срока программу меняют, ' +
-      'иначе прогресс встаёт.</div><div class="note-actions">' +
-      '<button class="btn ghost sm" data-act="refreshPlan">Обновить план</button></div></div>';
+    var bi = window.DSE.ProgramGenerator.blockInfo(S, Date.now());
+    var cnt = window.DSE.ProgressAnalyzer.programSummary(S).counts;
+    return '<div class="note note-col"><div><b>Пора обновить план</b> ' +
+      'Блок идёт ' + (bi ? bi.weeks : '—') + ' нед., тренировок в блоке: ' + (bi ? bi.sessions : 0) +
+      ' (прогресс: ' + (cnt.progress || 0) + ', стабильно: ' + (cnt.stable || 0) + ', наблюдение за застоем: ' + ((cnt.stall || 0) + (cnt.possible_stall || 0)) + '). ' +
+      'Основные (якорные) упражнения и рабочие веса сохранятся — обновятся вспомогательные движения и акценты. Это мягкий обзор блока 4–6 недель, а не принудительная смена.' +
+      '</div><div class="note-actions">' +
+      '<button class="btn ghost sm" data-act="refreshPlan">Обновить план</button>' +
+      '<button class="btn ghost sm" data-act="keepBlock">Оставить план</button>' +
+      '<button class="btn ghost sm" data-act="startNewBlock">Новый блок</button>' +
+      '</div></div>';
   }
 
   function cutNote() {
     if (S.goal !== 'cut') return '';
     return '<div class="note"><div><b>Сушка.</b> ' + DS.esc(D.RULES.cutCardio) + '</div></div>';
+  }
+
+  function autoModeCards(cur) {
+    var mode = cur || 'recommend';
+    var cards = [
+      { k: 'recommend', b: 'Советовать', i: 'Предложения собираются в список рекомендаций — решение принимаешь ты' },
+      { k: 'auto', b: 'Авто (безопасное)', i: 'Безопасные снижения, замена при боли и подтверждённый рост веса/повторов применяются сами; объём — никогда' },
+      { k: 'manual', b: 'Ручной', i: 'Алгоритм только пишет решения в журнал, план и веса не трогает' }
+    ];
+    return '<div class="stack-s">' + cards.map(function (c) {
+      return '<button type="button" class="mode-card btn44' + (mode === c.k ? ' on' : '') + '" data-act="setAutoMode" data-v="' + c.k + '">' +
+        '<span class="ring"><i></i></span><span class="mode-t"><b>' + c.b + '</b><i>' + escNr(c.i) + '</i></span></button>';
+    }).join('') + '</div>';
+  }
+
+  function recCards(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return '<div class="stack-s mt-10">' + list.map(function (d, idx) {
+      d = d || {};
+      var id = d.id || ('apidx' + idx);
+      var label = window.DSE && window.DSE.ExplanationEngine ? window.DSE.ExplanationEngine.explainDecision(d) : (d.reason || d.kind || '');
+      return '<div class="card adapt-card"><p class="hint">' + escNr(label) + '</p>' +
+        '<div class="note-actions mt-10">' +
+        '<button type="button" class="btn ghost sm btn44" data-act="applyRec" data-id="' + DS.esc(String(id)) + '">Применить</button>' +
+        '<button type="button" class="btn ghost sm btn44" data-act="dismissRec" data-id="' + DS.esc(String(id)) + '">Отклонить</button>' +
+        '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  function adaptPanel() {
+    var prog = S.program || {};
+    var qc = prog.qc || {};
+    var mode = (S.settings && S.settings.autoMode) || 'recommend';
+    var recObj = S.recovery && typeof S.recovery === 'object' ? S.recovery : null;
+    var recBadge = recObj
+      ? '<div class="note"><div><b>Восстановление:</b> ' + escNr(recObj.label || recObj.code || '—') +
+        (recObj.score !== undefined ? ' · балл сигналов ' + String(recObj.score) : '') + '</div></div>'
+      : '';
+    var qcBits = [];
+    if (qc.totalSets !== undefined) qcBits.push('<p class="hint flat">Подходов в неделю по плану: ' + String(qc.totalSets) + (qc.directSets !== undefined ? ', прямых на целевые мышцы: ' + String(Math.round(qc.directSets * 10) / 10) : '') + '</p>');
+    if (qc.minutes && qc.minutes.min !== undefined) qcBits.push('<p class="hint">Длительность дней по оценке: ' + String(qc.minutes.min) + '–' + String(qc.minutes.max) + ' мин</p>');
+    if (Array.isArray(qc.warnings) && qc.warnings.length) {
+      qc.warnings.forEach(function (w) { qcBits.push('<p class="hint warn">' + escNr(w) + '</p>'); });
+    } else {
+      qcBits.push('<p class="hint">Критических предупреждений контроля качества нет.</p>');
+    }
+    if (Array.isArray(prog.uncertainty)) {
+      prog.uncertainty.slice(0, 6).forEach(function (u0) { qcBits.push('<p class="hint">' + escNr(u0) + '</p>'); });
+    }
+    if (S.settings && S.settings.debug && prog.debug) {
+      qcBits.push('<p class="hint">debug: прямых=' + String(prog.debug.directSets) + ', минут=' + String(prog.debug.minutes) + ', режим=' + escNr(prog.debug.autoMode) + '</p>');
+    }
+    var pend = Array.isArray(S.adaptPending) ? S.adaptPending.length : 0;
+    return '<div class="sect" data-block="adapt">' +
+      '<span class="eyebrow">Как адаптировать</span>' +
+      autoModeCards(mode) +
+      recBadge +
+      (pend ? '<p class="hint">Ждут твоего решения: ' + String(pend) + '</p>' : '') +
+      recCards(S.adaptPending) +
+      '<details class="qc-box"><summary>Контроль качества программы</summary><div class="qc-b">' + qcBits.join('') + '</div></details>' +
+      '<div class="note-actions">' +
+      '<button type="button" class="btn ghost sm btn44" data-act="nav" data-to="adaptlog">Журнал адаптации</button>' +
+      '<button type="button" class="btn ghost sm btn44" data-act="nav" data-to="planhistory">История версий плана</button>' +
+      '</div></div>';
+  }
+
+  function whyExerciseBlock(day) {
+    if (!day || !Array.isArray(day.items) || !day.items.length || !window.DSE) return '';
+    var items = day.items.map(function (it) {
+      var ex = DS.byId(it.exId);
+      var html = '';
+      try {
+        var e0 = DS.explainItem(it.exId, day.key);
+        html = '<p class="hint">' + escNr(e0.summary) + '</p>' +
+          (e0.reasons || []).map(function (r) { return '<p class="hint">' + escNr(r) + '</p>'; }).join('');
+      } catch (err) {}
+      return '<div class="why-item"><b>' + DS.esc(ex ? ex.n : it.exId) + '</b>' + html + '</div>';
+    }).join('');
+    return '<details class="why-ex"><summary>Почему эти упражнения</summary><div class="why-b">' + items + '</div></details>';
   }
 
   function screenProgram() {
@@ -384,6 +532,7 @@
       cutNote() +
       shortNote +
       volumePanel() +
+      adaptPanel() +
       days.map(dayCard).join('') +
       '<div class="actions">' +
       '<button class="btn ghost" data-act="regen">Пересобрать программу</button>' +
@@ -409,7 +558,10 @@
       var ex = DS.byId(it.exId);
       if (!ex) return '';
       return '<div class="wrow">' +
-        '<div class="wrow-n"><b>' + DS.esc(ex.n) + '</b><i>' + it.sets + '×' + it.lo + '–' + it.hi + ' · ' + D.GROUP[ex.g] + ' · ' + DS.kg(DS.weightFor(it.exId)) + '</i></div>' +
+        '<div class="wrow-n"><b>' + (it.anchor ? '<span class="anchor-tag">якорь</span>' : '') +
+        (it.pinned ? '<span class="pin-tag">закреплено</span>' : '') + DS.esc(ex.n) + '</b><i>' +
+        it.sets + '×' + it.lo + '–' + it.hi + ' · ' + D.GROUP[ex.g] + ' · ' + DS.kg(DS.weightFor(it.exId)) + '</i></div>' +
+        '<button class="iconbtn pinbtn' + (it.pinned ? ' on' : '') + '" data-act="togglePin" data-idx="' + i + '" aria-label="Закрепить в плане" title="Закрепить — не менять при пересборке">' + IC.pin + '</button>' +
         '<button class="iconbtn" data-act="swapOpen" data-idx="' + i + '" aria-label="Заменить">' + IC.swap + '</button>' +
         '<button class="iconbtn" data-act="delEx" data-idx="' + i + '" aria-label="Удалить">' + IC.trash + '</button>' +
         '</div>';
@@ -420,8 +572,9 @@
       '<div class="head-block"><h1>' + DS.esc(day.name) + '</h1>' +
       '<p class="sub">' + (day.groups && day.groups.length ? DS.customDayName(day.groups) + ' · ' : '') +
       day.items.length + ' ' + DS.plural(day.items.length, 'упражнение', 'упражнения', 'упражнений') +
-      ' · ~' + Math.round(DS.daySeconds(day.items) / 60) + ' мин. Замени или убери то, что не подходит.</p></div>' +
+      ' · ~' + Math.round(DS.daySeconds(day.items) / 60) + ' мин. Закреплённые и основные (якоря) сохраняются при пересборке.</p></div>' +
       '<div class="stack-s">' + rows + '</div>' +
+      whyExerciseBlock(day) +
       '<div class="actions tight">' +
       '<button class="btn ghost sm" data-act="addOpen">' + IC.plus + '<span>Добавить упражнение</span></button>' +
       '<button class="btn ghost sm" data-act="regenDay">' + IC.swap + '<span>Пересобрать день</span></button>' +
@@ -469,19 +622,49 @@
       '</div>';
   }
 
+  function rpeRowHtml(e, ei, rirOn) {
+    if (!rirOn || S.settings.rirMode !== 'extended') return '';
+    return '<div class="rperow">' + e.rows.map(function (r, ri) {
+      var has = typeof r.rpe === 'number' && isFinite(r.rpe);
+      return '<button type="button" class="rpebtn btn44' + (has ? ' on' : '') + '" data-act="cycleRpe" data-si="' + ei + '" data-ri="' + ri + '">RPE ' + (has ? r.rpe : '—') + '</button>';
+    }).join('') + '</div>';
+  }
+
   function exBlock(e, ei) {
     var ex = DS.byId(e.exId);
     if (!ex) return '';
     var done = e.rows.filter(function (r) { return r.done; }).length;
     var allDone = done === e.rows.length;
     var dots = e.rows.map(function (r) { return '<i class="' + (r.done ? 'on' : '') + '"></i>'; }).join('');
-    var rir = (e.rir === 0 || e.rir) ? ' · RIR ' + e.rir : '';
+    var rirOn = S.settings.rirEnabled !== false;
+    var rir = (rirOn && (typeof e.rir === 'number' || typeof e.targetRir === 'number'))
+      ? ' · цель RIR ' + (typeof e.targetRir === 'number' ? e.targetRir : e.rir) : '';
+    var startInfo = (typeof e.startReps === 'number' && e.startReps !== e.lo) ? ' · старт ' + e.startReps + ' повт.' : '';
+    var dlInfo = e.deload ? ' · разгрузка' : '';
+    var rirHtml = '';
+    if (rirOn) {
+      rirHtml = '<div class="rirrow">' + e.rows.map(function (r, ri) {
+        var has = typeof r.rir === 'number' && isFinite(r.rir);
+        return '<button type="button" class="rirbtn' + (has ? ' on' : '') + '" data-act="cycleRir" data-si="' + ei + '" data-ri="' + ri + '" aria-label="RIR подхода ' + (ri + 1) + '">' +
+          (has ? 'RIR ' + r.rir : 'RIR —') + '</button>';
+      }).join('') + '</div>';
+      if (S.settings.rirMode === 'extended') {
+        rirHtml += '<p class="hint rirhint">RIR — запас повторов до отказа: 0 — до отказа, 3 — ещё 3 в запасе, «—» = неизвестно. Нажми на RIR под подходом, чтобы переключить.</p>';
+      }
+    }
     return '<section class="ex-block ' + (allDone ? 'done' : '') + '">' +
       '<div class="ex-head"><div class="ex-head-t"><h3>' + DS.esc(ex.n) + '</h3>' +
-      '<div class="meta">' + e.sets + '×' + e.lo + '–' + e.hi + rir + ' · отдых ' + DS.mmss(e.rest) + ' · ' + D.GROUP[ex.g] + '</div>' +
+      '<div class="meta">' + e.sets + '×' + e.lo + '–' + e.hi + rir + startInfo + dlInfo + ' · отдых ' + DS.mmss(e.rest) + ' · ' + D.GROUP[ex.g] + '</div>' +
       '<div class="prev">' + entryPrev(e) + '</div></div>' +
       '<div class="dots">' + dots + '</div></div>' +
       e.rows.map(function (r, ri) { return setRow(e, ei, r, ri); }).join('') +
+      rirHtml +
+      rpeRowHtml(e, ei, rirOn) +
+      '<div class="sess-flags">' +
+      '<button type="button" class="chip btn44' + (e.pain ? ' on' : '') + '" data-act="entryPain" data-si="' + ei + '">' + (e.pain ? 'Боль: отмечена' : 'Боль в упражнении') + '</button>' +
+      (e.pain ? '<span class="badge-pain">болит — после тренировки уберём из плана</span>' : '') +
+      '</div>' +
+      '<textarea class="note-inp" data-note="ex:' + ei + '" placeholder="Заметка к упражнению">' + DS.esc(e.comment || '') + '</textarea>' +
       '</section>';
   }
 
@@ -489,6 +672,10 @@
     if (!S.active) return '';
     var a = S.active, st = DS.sessionStats();
     var pct = st.total ? (st.done / st.total) * 100 : 0;
+    var rirOn = S.settings.rirEnabled !== false;
+    var hint = rirOn
+      ? 'RIR — сколько повторов остаётся до отказа. База: 1–3, изоляция: 0–2. «—» = неизвестно (не 0).'
+      : 'Отмечай выполненные подходы и при необходимости поправь вес и повторы — план считается по факту.';
     return '<header class="hdr"><div class="pad sess-top">' +
       '<button class="iconbtn" data-act="cancelSession" aria-label="Закрыть">' + IC.x + '</button>' +
       '<div class="sess-t"><div class="eyebrow">Тренировка</div>' +
@@ -496,11 +683,16 @@
       '<div class="sess-time num" id="elapsed">0:00</div>' +
       '</div>' +
       '<div class="pad sess-prog"><div class="track"><div class="fill" style="width:' + pct + '%"></div></div>' +
-      '<div class="sess-hint">RIR — сколько повторов остаётся до отказа. База: 1–3, изоляция: 0–2.</div></div>' +
+      '<div class="sess-hint">' + txtNoRir(hint) + '</div></div>' +
       '</header>' +
       '<div class="wrap pb-session">' +
       a.entries.map(exBlock).join('') +
       (S.goal === 'cut' ? '<p class="hint">' + DS.esc(D.RULES.cutCardio) + '</p>' : '') +
+      '<div class="sect"><span class="eyebrow">Заметка и самочувствие</span><div class="card">' +
+      '<textarea class="note-inp" data-note="session" placeholder="Заметка к тренировке">' + DS.esc(a.comment || '') + '</textarea>' +
+      '<p class="hint">Восстановление до тренировки (1–5)</p><div class="chips chips-wrap">' + chipRow('setActiveRecovery', [1, 2, 3, 4, 5], a.recovery, true) + '</div>' +
+      '<p class="hint">Крепатура (0 — нет, 3 — сильная)</p><div class="chips chips-wrap">' + chipRow('setActiveSoreness', [0, 1, 2, 3], a.soreness, false) + '</div>' +
+      '</div></div>' +
       '<div class="actions"><button class="btn" data-act="finishSession">Завершить тренировку</button></div>' +
       '</div>' + restBar();
   }
@@ -519,22 +711,74 @@
 
   /* ---------------- finish ---------------- */
 
+  function anStateLabel(st) {
+    return st === 'progress' ? 'Прогресс есть' :
+      st === 'stable' ? 'Стабильно, продолжаем двойную прогрессию' :
+      st === 'possible_stall' ? 'Наблюдаем за плато' :
+      st === 'stall' ? 'Похоже на застой — проверяем восстановление и план' :
+      st === 'decline' ? 'Просадка результатов' : 'Пока мало данных';
+  }
+
+  function chipRow(act, vals, current, allowNull) {
+    var out = (allowNull || vals.indexOf(0) === -1) ? '' : '';
+    out = vals.map(function (v) {
+      return '<button type="button" class="chip btn44' + (current === v ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '">' + v + '</button>';
+    }).join('');
+    if (allowNull) out += '<button type="button" class="chip btn44' + ((current === null || current === undefined) ? ' on' : '') + '" data-act="' + act + '" data-v="">—</button>';
+    else out += '<button type="button" class="chip btn44' + ((current === null || current === undefined) ? ' on' : '') + '" data-act="' + act + '" data-v="">сброс</button>';
+    return out;
+  }
+
+  function feelGrid(current, idAttr) {
+    var f = function (v, label) {
+      return '<button type="button" class="feel-btn' + (current === v ? ' on' : '') + '" data-act="setFeel" data-v="' + v + '"' + idAttr + '>' + label + '</button>';
+    };
+    return '<div class="feel-grid">' + f('easy', 'Легко') + f('normal', 'Нормально') + f('hard', 'Тяжело') + '</div>';
+  }
+
   function screenFinish() {
     var s = UI.summary;
     if (!s) return screenProgram();
     var bumps = s.bumps.length
-      ? '<div class="sect"><span class="eyebrow">Новый рабочий вес</span><div class="card">' +
+      ? '<div class="sect"><span class="eyebrow">Новый рабочий вес</span><div class="card list">' +
       s.bumps.map(function (b) {
         var ex = DS.byId(b.exId);
-        return '<div class="prow"><div class="n"><b>' + DS.esc(ex ? ex.n : b.exId) + '</b></div>' +
-          '<div class="w">' + DS.kg(b.from) + ' → <span class="acc">' + DS.kg(b.to) + '</span></div></div>';
+        return '<div class="pitem"><div class="prow"><div class="n"><b>' + DS.esc(ex ? ex.n : b.exId) + '</b></div>' +
+          '<div class="w">' + DS.kg(b.from) + ' → <span class="acc">' + DS.kg(b.to) + '</span></div></div>' +
+          (b.reason ? '<p class="hint pwhy">' + escNr(b.reason) + '</p>' : '') + '</div>';
       }).join('') + '</div></div>'
       : '';
     var backs = (s.backoffs || []).length
-      ? '<p class="hint">Шаг назад после двух повышений: ' + s.backoffs.map(function (b) {
+      ? '<div class="sect"><span class="eyebrow">Временное снижение веса</span><div class="card list">' +
+      s.backoffs.map(function (b) {
         var ex = DS.byId(b.exId);
-        return (ex ? DS.esc(ex.n) : b.exId) + ' ' + DS.kg(b.from) + ' → ' + DS.kg(b.to);
-      }).join('; ') + '.</p>'
+        return '<div class="pitem"><div class="prow"><div class="n"><b>' + DS.esc(ex ? ex.n : b.exId) + '</b></div>' +
+          '<div class="w">' + DS.kg(b.from) + ' → ' + DS.kg(b.to) + '</div></div>' +
+          (b.reason ? '<p class="hint pwhy">' + escNr(b.reason) + '</p>' : '') + '</div>';
+      }).join('') + '</div></div>'
+      : '';
+    var holds = (s.holds || []).length
+      ? '<details class="holds"><summary><span>Почему вес остался и что дальше (' + s.holds.length + ')</span><span class="chev">' + IC.chev + '</span></summary>' +
+      '<div class="holds-b">' + s.holds.map(function (h) {
+        var ex = DS.byId(h.exId);
+        return '<div class="pitem"><div class="prow"><div class="n"><b>' + DS.esc(ex ? ex.n : h.exId) + '</b>' +
+          '<span>' + (h.nextReps !== undefined ? 'ориентир ' + h.nextReps + ' повт.' : '') + '</span></div>' +
+          '<div class="w">' + DS.kg(h.from) + (h.action === 'reps' ? '' : '') + '</div></div>' +
+          (h.reason ? '<p class="hint pwhy">' + escNr(h.reason) + '</p>' : '') + '</div>';
+      }).join('') + '</div></details>'
+      : '';
+
+    var feelCard = S.settings.feelEnabled !== false
+      ? '<div class="sect"><span class="eyebrow">Как прошла тренировка?</span><div class="card feel-card">' +
+      feelGrid(s.feel, ' data-id="' + DS.esc(s.historyId || '') + '"') +
+      '<p class="hint">' + txtNoRir('Ощущения и RIR учитываются в двойной прогрессии: при «тяжело» или запасе меньше целевого вес не повышаем.') + '</p></div></div>'
+      : '';
+
+    var dlAdvice = (s.deloadAdvice && s.deloadAdvice.needed && !DS.deloadState())
+      ? '<div class="note note-col"><div><b>Усталость накапливается — рекомендуем разгрузку.</b> ' +
+      escNr((s.deloadAdvice.reasons || []).join(' ')) +
+      ' Подходы снизятся на ' + D.METHOD.deload.cutPct + '% на неделю, веса и основные упражнения останутся. Решение за тобой.</div>' +
+      deloadButtons() + '</div>'
       : '';
 
     return hdr({ title: 'Тренировка' }) +
@@ -546,12 +790,31 @@
       '<div><b>' + (s.volume ? Math.round(s.volume).toLocaleString('ru-RU') : '—') + '</b><span>тоннаж, кг</span></div>' +
       '<div><b>' + s.bumps.length + '</b><span>новых весов</span></div>' +
       '</div>' +
-      bumps + backs +
+      feelCard + bumps + backs + holds + dlAdvice + finishAdaptBlock(s) +
       '<div class="actions"><button class="btn" data-act="nav" data-to="program">К программе</button></div>' +
       '</div>';
   }
 
   /* ---------------- sheet ---------------- */
+
+  function finishAdaptBlock(s) {
+    var bits = [];
+    if (s.comment) bits.push('<p class="hint">Заметка: ' + escNr(s.comment) + '</p>');
+    if (s.recovery && typeof s.recovery === 'object') {
+      bits.push('<p class="hint">Восстановление: ' + escNr(s.recovery.label || s.recovery.code || '') +
+        (s.recovery.score !== undefined ? ' (' + String(s.recovery.score) + ')' : '') + '</p>');
+    }
+    var nd = Array.isArray(s.decisions) ? s.decisions.length : 0;
+    var na = Array.isArray(s.applied) ? s.applied.length : 0;
+    if (nd || na) bits.push('<p class="hint">Сигналов адаптации: ' + nd + ', применено автоматически: ' + na + ' (режим: ' + escNr(s.mode || 'recommend') + ').</p>');
+    if (Array.isArray(s.adaptNotes)) {
+      s.adaptNotes.forEach(function (n) { if (n) bits.push('<p class="hint">' + escNr(n) + '</p>'); });
+    }
+    var pend = Array.isArray(s.pending) ? s.pending : [];
+    if (!bits.length && !pend.length) return '';
+    return '<div class="sect"><span class="eyebrow">Адаптация после тренировки</span><div class="card">' + bits.join('') + '</div>' +
+      recCards(pend) + '</div>';
+  }
 
   function sheetHtml() {
     if (!UI.sheet) return '';
@@ -563,7 +826,7 @@
       var dayS = currentDay();
       var curItem = dayS && dayS.items[sh.idx];
       var curEx = curItem && DS.byId(curItem.exId);
-      var alts = DS.pool().filter(function (ex) { return sh.exclude.indexOf(ex.id) === -1; });
+      var alts = DS.pool().filter(function (ex) { return sh.exclude.indexOf(ex.id) === -1 && DS.isAvailable(ex) && DS.isPainFree(ex); });
       alts.sort(function (a, b) {
         function score(ex) {
           return (sh.pats.indexOf(ex.pat) !== -1 ? 0 : 10) + (curEx && ex.g === curEx.g ? 0 : 4);
@@ -579,7 +842,7 @@
       }).join('');
       if (!body) body = '<div class="empty"><p>Нет подходящих упражнений.</p></div>';
     } else {
-      var list = DS.pool().filter(function (ex) { return sh.exclude.indexOf(ex.id) === -1; });
+      var list = DS.pool().filter(function (ex) { return sh.exclude.indexOf(ex.id) === -1 && DS.isAvailable(ex) && DS.isPainFree(ex); });
       body = list.map(function (ex) {
         return '<button class="pick" data-act="pickAdd" data-id="' + ex.id + '">' +
           '<span class="pick-t"><b>' + DS.esc(ex.n) + '</b><i>' + D.GROUP[ex.g] + ' · ' + D.EQUIP[ex.eq] + '</i></span>' +
@@ -917,6 +1180,15 @@
       '</div>' +
       '<p class="sub">' + totalSets + ' ' + DS.plural(totalSets, 'подход', 'подхода', 'подходов') +
       ' · впервые ' + dayMonth(chrono[0].ts) + ' · последний раз ' + dayMonth(sessions[0].ts) + '</p>' +
+      (window.DSE ? (function () {
+        var an = window.DSE.ProgressAnalyzer.analyzeEx(S, ex.id);
+        var tgt = S.progress && S.progress[ex.id] && S.progress[ex.id].targetR;
+        return '<div class="sect"><span class="eyebrow">Анализ прогресса</span><div class="card an-card">' +
+          '<b>' + DS.esc(anStateLabel(an.state)) + '</b>' +
+          (tgt !== undefined ? '<span class="mini">ориентир на следующую: ' + tgt + ' повт.</span>' : '') +
+          an.reasons.map(function (r) { return '<p class="hint">' + escNr(r) + '</p>'; }).join('') +
+          '</div></div>';
+      })() : '') +
       (series.length > 1 ? '<div class="sect"><div class="sect-h"><span class="eyebrow">Вес по тренировкам</span>' +
         '<span class="mini">максимум за день</span></div><div class="card">' + spark(series, 480, 72, 'wide') + '</div></div>' : '') +
       '<div class="sect"><span class="eyebrow">Все тренировки</span>' + list + '</div>' +
@@ -934,21 +1206,58 @@
           '<div class="inp"><span class="ro-v">' + s.r + ' повт</span></div>' +
           '<span class="chk-space"></span></div>';
       }).join('');
+      var rirVals = e.sets.map(function (s) { return typeof s.rir === 'number' && isFinite(s.rir) ? s.rir : null; });
+      var hasRir = rirVals.some(function (v) { return v !== null; });
+      var rirLine = (hasRir && S.settings.rirEnabled !== false)
+        ? txtNoRir('<div class="meta rir-line">RIR по подходам: ' + rirVals.map(function (v) { return v === null ? '—' : v; }).join(' · ') + '</div>')
+        : '';
+      var rpeVals = e.sets.map(function (s) { return typeof s.rpe === 'number' && isFinite(s.rpe) ? s.rpe : null; });
+      var rpeLine = rpeVals.some(function (v) { return v !== null; })
+        ? '<div class="meta rpe-line">RPE по подходам: ' + rpeVals.map(function (v) { return v === null ? '—' : v; }).join(' · ') + '</div>'
+        : '';
+      var isP = Array.isArray(S.pain) && S.pain.indexOf(DS.canonId(e.exId)) !== -1;
+      var painBtn = '<div class="sess-flags"><button type="button" class="chip btn44' + (isP ? ' on' : '') + '" data-act="histPain" data-id="' + DS.esc(e.exId) + '">' +
+        (isP ? 'Боль отмечена — снять' : 'Отметить боль') + '</button></div>';
+      var planLine = (typeof e.plannedSets === 'number' && e.plannedSets !== e.sets.length)
+        ? ' · план ' + e.plannedSets : '';
       return '<section class="ex-block"><button class="ex-head" data-act="exOpen" data-id="' + e.exId + '">' +
         '<span class="ex-head-t"><span class="ex-name">' + DS.esc(ex ? ex.n : e.exId) + '</span>' +
-        '<span class="meta">' + e.sets.length + ' ' + DS.plural(e.sets.length, 'подход', 'подхода', 'подходов') + '</span></span>' +
-        IC.chev + '</button>' + sets + '</section>';
+        '<span class="meta">' + e.sets.length + ' ' + DS.plural(e.sets.length, 'подход', 'подхода', 'подходов') + planLine + '</span></span>' +
+        IC.chev + '</button>' + sets + rirLine + rpeLine + painBtn + '</section>';
     }).join('');
+
+    var feelBlock = S.settings.feelEnabled !== false
+      ? '<div class="sect"><span class="eyebrow">Ощущения на тренировке</span><div class="card feel-card">' +
+      feelGrid(h.feel, ' data-id="' + DS.esc(h.id) + '"') + '</div></div>'
+      : '';
 
     return hdr({ back: 'История', title: h.dayName }) +
       '<div class="wrap"><div class="head-block"><h1>' + DS.dateLong(h.ts) + '</h1>' +
       '<p class="sub">' + DS.mins(h.duration) + ' мин · тоннаж ' + (h.volume ? Math.round(h.volume).toLocaleString('ru-RU') + ' кг' : 'без веса') + '</p></div>' +
-      body + '</div>';
+      feelBlock + body + histMetaBlock(h) + '</div>';
   }
 
   /* ---------------- settings ---------------- */
 
+  function histMetaBlock(h) {
+    return '<div class="sect"><span class="eyebrow">Восстановление, крепатура и заметка</span><div class="card">' +
+      (h.comment ? '<p class="hint flat">' + escNr(h.comment) + '</p>' : '') +
+      '<p class="hint">Восстановление (1–5)</p><div class="chips chips-wrap">' + histChipRow('setHistRecovery', [1, 2, 3, 4, 5], h.recovery, h.id) + '</div>' +
+      '<p class="hint">Крепатура (0–3)</p><div class="chips chips-wrap">' + histChipRow('setHistSoreness', [0, 1, 2, 3], h.soreness, h.id) + '</div>' +
+      '<textarea class="note-inp" data-note="h:' + DS.esc(String(h.id)) + '" placeholder="Заметка к этой тренировке">' + DS.esc(h.comment || '') + '</textarea>' +
+      '</div></div>';
+  }
+
+  function histChipRow(act, vals, current, hid) {
+    var out = vals.map(function (v) {
+      return '<button type="button" class="chip btn44' + (current === v ? ' on' : '') + '" data-act="' + act + '" data-hid="' + DS.esc(String(hid)) + '" data-v="' + v + '">' + v + '</button>';
+    }).join('');
+    out += '<button type="button" class="chip btn44' + ((current === null || current === undefined) ? ' on' : '') + '" data-act="' + act + '" data-hid="' + DS.esc(String(hid)) + '" data-v="">—</button>';
+    return out;
+  }
+
   function screenSettings() {
+    var rirOn = S.settings.rirEnabled !== false;
     var goals = ['mass', 'strength', 'relief', 'maintain', 'cut'].map(function (k) {
       return '<button class="' + (S.goal === k ? 'on' : '') + '" data-act="setGoal" data-v="' + k + '">' + D.GOALS[k].t + '</button>';
     }).join('');
@@ -956,12 +1265,43 @@
       return '<button class="' + (S.daysPerWeek === n ? 'on' : '') + '" data-act="setDays" data-v="' + n + '">' + n + '</button>';
     }).join('');
 
+    var lvls = [
+      { v: '', t: 'Авто' }, { v: 'beginner', t: 'Новичок' }, { v: 'intermediate', t: 'Средний' }, { v: 'advanced', t: 'Продвинутый' }
+    ];
+    var levelChips = lvls.map(function (l) {
+      var on = (l.v === '' ? !S.level : S.level === l.v);
+      return '<button type="button" class="chip btn44' + (on ? ' on' : '') + '" data-act="setLevel" data-v="' + l.v + '">' + l.t + '</button>';
+    }).join('');
+
+    var pc = DS.PROFILE_CYCLE || {};
+    var fieldNames = { experience: 'Опыт', regularity: 'Регулярность', daysPerWeek: 'Дней в нед.', goal: 'Цель в профиле', volumeTolerance: 'Переносимость объёма', sessionMinutes: 'Минут на тренировку' };
+    var profChips = Object.keys(pc).map(function (f) {
+      var val = S.profile ? S.profile[f] : null;
+      var lbl = f === 'sessionMinutes' && val !== null && val !== undefined ? String(val) + ' мин' : fmtProfileVal(val);
+      return '<button type="button" class="chip btn44" data-act="profileCycle" data-field="' + f + '">' + fieldNames[f] + ': ' + DS.esc(lbl) + '</button>';
+    }).join('');
+
+    var prio = Array.isArray(S.priorities) ? S.priorities : [];
+    var prioChips = D.GORDER.map(function (m) {
+      return '<button type="button" class="chip btn44' + (prio.indexOf(m) !== -1 ? ' on' : '') + '" data-act="togglePriority" data-v="' + m + '">' + D.GROUP[m] + '</button>';
+    }).join('');
+
+    var painList = Array.isArray(S.pain) ? S.pain : [];
+    var painHtml = painList.length
+      ? '<div class="card list">' + painList.map(function (id) {
+          var ex = DS.byId(id);
+          return '<div class="srow"><span class="n">' + DS.esc(ex ? ex.n : id) + '</span>' +
+            '<button type="button" class="btn ghost sm btn44" data-act="clearPain" data-id="' + DS.esc(String(id)) + '">Снять боль</button></div>';
+        }).join('') + '</div>'
+      : '<p class="hint">Активных отметок боли нет. Отметить боль можно на экране тренировки или в записи истории — упражнение сразу заменится без потери весов и истории.</p>';
+
     return hdr({ back: 'Программа' }) +
       '<div class="wrap pb-nav">' +
       '<div class="head-block"><h1>Настройки</h1><p class="sub">Всё хранится только на этом устройстве.</p></div>' +
 
       '<div class="sect"><span class="eyebrow">Цель</span><div class="seg">' + goals + '</div></div>' +
-      '<div class="sect"><span class="eyebrow">Тренировок в неделю</span><div class="seg">' + days + '</div></div>' +
+      '<div class="sect"><span class="eyebrow">Тренировок в неделю</span><div class="seg">' + days + '</div>' +
+      '<div class="mt-10"><button type="button" class="chip btn44' + (S.daysPerWeek === 5 ? ' on' : '') + '" data-act="setDays" data-v="5">5</button></div></div>' +
 
       '<div class="sect"><span class="eyebrow">Данные</span><div class="card list">' +
       '<button class="srow" data-act="openPick"><span class="n">Упражнения</span><span class="v">' + S.selected.length + '</span>' + IC.chev + '</button>' +
@@ -980,9 +1320,50 @@
       '<div class="sect"><span class="eyebrow">Методика</span><div class="card list">' +
       '<div class="met"><b>Объём</b><span>10–20 подходов на мышцу в неделю, косвенная работа учтена</span></div>' +
       '<div class="met"><b>Частота</b><span>2 смежные группы за тренировку, 1 раз в неделю — по методике tvoytrener.com</span></div>' +
-      '<div class="met"><b>Интенсивность</b><span>База 1–3 RIR, изоляция 0–2 RIR в последнем подходе</span></div>' +
-      '<div class="met"><b>Разгрузка</b><span>После 6 недель — минус 40% подходов на неделю</span></div>' +
-      '</div><p class="hint">Упражнения и сборка дней: tvoytrener.com (Тимко Илья). Объём и интенсивность: Helms, Nippard, Schoenfeld, Renaissance Periodization.</p></div>' +
+      '<div class="met"><b>Интенсивность</b><span>' + txtNoRir('База 1–3 RIR, изоляция 0–2 RIR в последнем подходе') + '</span></div>' +
+      '<div class="met"><b>Разгрузка</b><span>По накопленной усталости (и вручную): минус 30–50% подходов на неделю</span></div>' +
+      '</div><p class="hint">' + txtNoRir('Прогрессия — двойная (сначала повторы в диапазоне до верхней границы, затем вес с возвратом к нижней). Основные упражнения (якоря) держатся в блоке 4–6 недель; обзор мягкий, без принуждения. Ядро адаптации: Dr. Mike Israetel / Renaissance Periodization (приоритет 70%), Helms (20%), Тимко и другие (10%).') + '</p></div>' +
+
+      '<div class="sect"><span class="eyebrow">' + (rirOn ? 'Отображение RIR и ощущений' : 'Отображение запаса и ощущений') + '</span>' +
+      '<div class="chips chips-wrap">' +
+      '<button type="button" class="chip btn44' + (rirOn ? ' on' : '') + '" data-act="toggleSetting" data-k="rirEnabled">' + txtNoRir('RIR: ' + (rirOn ? 'вкл' : 'выкл')) + '</button>' +
+      '<button type="button" class="chip btn44' + (S.settings.rirMode !== 'extended' ? ' on' : '') + '" data-act="setRirMode" data-v="minimal">Компактно</button>' +
+      '<button type="button" class="chip btn44' + (S.settings.rirMode === 'extended' ? ' on' : '') + '" data-act="setRirMode" data-v="extended">С подсказкой</button>' +
+      '<button type="button" class="chip btn44' + (S.settings.feelEnabled !== false ? ' on' : '') + '" data-act="toggleSetting" data-k="feelEnabled">Ощущения: ' + (S.settings.feelEnabled !== false ? 'вкл' : 'выкл') + '</button>' +
+      '</div><p class="hint">' + txtNoRir('«Компактно» — кнопки RIR под подходами без лишнего текста, «С подсказкой» — с пояснением шкалы и кнопками RPE. «—» означает, что значение не указано, а не ноль.') + '</p></div>' +
+
+      '<div class="sect"><span class="eyebrow">Разгрузка вручную</span><div class="card list">' +
+      (DS.deloadState() && DS.deloadState().active
+        ? '<button class="srow" data-act="endDeload"><span class="n">Завершить разгрузку и вернуть объём</span>' + IC.swap + '</button>'
+        : '<button class="srow" data-act="startDeload"><span class="n">Начать разгрузку (−' + D.METHOD.deload.cutPct + '% подходов)</span>' + IC.swap + '</button>') +
+      '</div></div>' +
+
+      '<div class="sect"><span class="eyebrow">Режим адаптации</span>' + autoModeCards(S.settings.autoMode || 'recommend') + '</div>' +
+
+      '<div class="sect"><span class="eyebrow">Уровень подготовки</span><div class="chips chips-wrap">' + levelChips + '</div></div>' +
+
+      '<div class="sect"><span class="eyebrow">Профиль для движка RP</span>' +
+      '<div class="card">' +
+      '<div class="chips chips-wrap">' + profChips + '</div>' +
+      '<p class="hint">Силовые ориентиры (например, жим 80×5)</p>' +
+      '<textarea class="note-inp" data-pnote="strength" placeholder="Необязательно">' + DS.esc(S.profile && S.profile.strength ? S.profile.strength : '') + '</textarea>' +
+      '<p class="hint">Ограничения и здоровье</p>' +
+      '<textarea class="note-inp" data-pnote="limitations" placeholder="Например: поясница, плечо">' + DS.esc(S.profile && S.profile.limitations ? S.profile.limitations : '') + '</textarea>' +
+      '<p class="hint">История тренировок словами</p>' +
+      '<textarea class="note-inp" data-pnote="history" placeholder="Сколько лет и как тренировался">' + DS.esc(S.profile && S.profile.history ? S.profile.history : '') + '</textarea>' +
+      '</div></div>' +
+
+      '<div class="sect"><span class="eyebrow">Приоритеты мышц</span><div class="chips chips-wrap">' + prioChips + '</div>' +
+      '<p class="hint">Приоритет влияет на выбор упражнений при конфликте слотов, но не повышает подходы автоматически сверх плана.</p></div>' +
+
+      '<div class="sect"><span class="eyebrow">Боль — не усталость</span>' + painHtml + '</div>' +
+
+      '<div class="sect"><span class="eyebrow">Журналы и диагностика</span><div class="card list">' +
+      '<button class="srow btn44" data-act="nav" data-to="adaptlog"><span class="n">Журнал адаптации</span><span class="v">' + (S.adaptLog ? S.adaptLog.length : 0) + '</span>' + IC.chev + '</button>' +
+      '<button class="srow btn44" data-act="nav" data-to="planhistory"><span class="n">История версий плана</span><span class="v">' + (S.planHistory ? S.planHistory.length : 0) + '</span>' + IC.chev + '</button>' +
+      '<div class="srow"><span class="n">Отладка QC</span>' +
+      '<button type="button" class="chip btn44' + (S.settings.debug ? ' on' : '') + '" data-act="toggleSetting" data-k="debug">' + (S.settings.debug ? 'вкл' : 'выкл') + '</button></div>' +
+      '</div></div>' +
 
       '<div class="sect"><button class="btn dan" data-act="reset">Сбросить всё</button></div>' +
 
@@ -991,15 +1372,57 @@
       '</div>';
   }
 
+  function screenAdaptLog() {
+    var list = (Array.isArray(S.adaptLog) ? S.adaptLog : []).slice().reverse();
+    var body = list.length ? list.map(function (x) {
+      x = x || {};
+      var ts = (typeof x.ts === 'number' && isFinite(x.ts)) ? x.ts : ((typeof x.at === 'number' && isFinite(x.at)) ? x.at : null);
+      var meta = [];
+      if (ts !== null) meta.push(DS.dateLong(ts));
+      if (x.kind) meta.push(String(x.kind));
+      if (x.scenario) meta.push(String(x.scenarioRu || x.scenario));
+      meta.push('Применено автоматически: ' + (x.appliedAutomatically ? 'да' : 'нет'));
+      return '<div class="log-item"><div class="meta">' + escNr(meta.join(' · ')) + '</div>' +
+        '<div>' + escNr(x.reason || x.kind || '—') + '</div>' +
+        (x.expected ? '<p class="hint">Ожидаемый эффект: ' + escNr(x.expected) + '</p>' : '') + '</div>';
+    }).join('') : '<div class="empty"><b>Журнал пока пуст</b><p>Сюда записываются решения алгоритма адаптации и ваши ответы на рекомендации.</p></div>';
+    return hdr({ back: 'Настройки', title: 'Журнал адаптации' }) +
+      '<div class="wrap pb-flat"><div class="head-block"><h1>Журнал адаптации</h1>' +
+      '<p class="sub">Последние записи сверху (максимум 300). Решения без скрытых изменений.</p></div>' +
+      '<div class="card">' + body + '</div></div>';
+  }
+
+  function screenPlanHistory() {
+    var list = (Array.isArray(S.planHistory) ? S.planHistory : []).slice().reverse();
+    var body = list.length ? list.map(function (x) {
+      x = x || {};
+      var ts = (typeof x.at === 'number' && isFinite(x.at)) ? x.at : null;
+      var cnt = Array.isArray(x.days) ? x.days.length : (x.daysCount || 0);
+      return '<div class="log-item"><div class="meta">' + escNr((ts !== null ? DS.dateLong(ts) + ' · ' : '') + 'дней: ' + cnt) + '</div>' +
+        '<p class="hint">' + escNr(x.reason || 'Снимок плана') + '</p>' +
+        '<div class="note-actions mt-10"><button type="button" class="btn ghost sm btn44" data-act="restorePlanVersion" data-id="' + DS.esc(String(x.id || '')) + '">Восстановить эту версию</button></div></div>';
+    }).join('') : '<div class="empty"><b>Снимков плана пока нет</b><p>Снимки создаются перед пересборкой и изменением плана — веса и история при откате не трогаются.</p></div>';
+    return hdr({ back: 'Настройки', title: 'Версии плана' }) +
+      '<div class="wrap pb-flat"><div class="head-block"><h1>История версий плана</h1>' +
+      '<p class="sub">Откат меняет только дни программы. Рабочие веса и история тренировок остаются как есть.</p></div>' +
+      '<div class="card">' + body + '</div></div>';
+  }
+
   /* ---------------- router ---------------- */
 
   function render() {
     var scroll = window.scrollY;
     var ae = document.activeElement;
     var fk = null;
-    if (ae && ae.tagName === 'INPUT') {
-      if (ae.id === 'exq') fk = { exq: true, sel: ae.selectionStart };
-      else fk = { si: ae.dataset.si, ri: ae.dataset.ri, k: ae.dataset.k, wid: ae.dataset.wid, sel: ae.selectionStart };
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+      if (ae.dataset && ae.dataset.note) fk = { note: ae.dataset.note, sel: ae.selectionStart };
+      else if (ae.dataset && ae.dataset.pnote) fk = { pnote: ae.dataset.pnote, sel: ae.selectionStart };
+      else if (ae.tagName === 'INPUT') {
+        if (ae.id === 'exq') fk = { exq: true, sel: ae.selectionStart };
+        else if (ae.dataset.si !== undefined || ae.dataset.wid !== undefined) {
+          fk = { si: ae.dataset.si, ri: ae.dataset.ri, k: ae.dataset.k, wid: ae.dataset.wid, sel: ae.selectionStart };
+        }
+      }
     }
 
     if (!S.onboarded && UI.route.name !== 'onboarding') UI.route = { name: 'onboarding', step: 1 };
@@ -1024,6 +1447,8 @@
       case 'weights': html = screenWeights(true); break;
       case 'goal': html = screenGoal(true); break;
       case 'builder': html = screenBuilder(); break;
+      case 'adaptlog': html = screenAdaptLog(); break;
+      case 'planhistory': html = screenPlanHistory(); break;
       default: html = screenProgram();
     }
 
@@ -1036,11 +1461,15 @@
       (r.name !== 'session' ? sheetHtml() : '');
 
     if (fk) {
-      var nel = fk.exq
-        ? document.getElementById('exq')
-        : app.querySelector(fk.wid
+      var nel = null;
+      if (fk.exq) nel = document.getElementById('exq');
+      else if (fk.note) nel = app.querySelector('[data-note="' + fk.note + '"]');
+      else if (fk.pnote) nel = app.querySelector('[data-pnote="' + fk.pnote + '"]');
+      else if (fk.si !== undefined || fk.wid !== undefined) {
+        nel = app.querySelector(fk.wid
           ? '[data-wid="' + fk.wid + '"][data-k="' + fk.k + '"]'
           : '[data-si="' + fk.si + '"][data-ri="' + fk.ri + '"][data-k="' + fk.k + '"]');
+      }
       if (nel) {
         nel.focus();
         try { nel.setSelectionRange(fk.sel, fk.sel); } catch (err) {}
@@ -1066,8 +1495,8 @@
     if (!e) return;
     var row = e.rows[ri];
     row.done = !row.done;
-    if (!row.w) row.w = DS.weightFor(e.exId);
-    if (!row.r) row.r = e.hi;
+    if (!row.w && DS.weightFor(e.exId)) row.w = DS.weightFor(e.exId);
+    if (!row.r) row.r = e.startReps || e.lo || 1;
     DS.save();
     if (row.done) startRest(e.rest);
     else render();
@@ -1111,9 +1540,12 @@
         Object.assign(S, data);
         S.onboarded = !!S.onboarded;
         if (!Array.isArray(S.selected)) S.selected = [];
+        if (!Array.isArray(S.equipment) || !S.equipment.length) S.equipment = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'];
         if (!Array.isArray(S.history)) S.history = [];
         if (!S.weights) S.weights = {};
         DS.migrateCatalogState(S);
+        if (DS.sanitizeEquipmentState) DS.sanitizeEquipmentState(S);
+        if (DS.migrateEngineState) DS.migrateEngineState(S);
         DS.save();
         UI.route = { name: S.onboarded ? 'program' : 'onboarding', step: 1 };
         render();
@@ -1152,6 +1584,7 @@
           render();
         } else if (UI.route.name === 'detail') DS.go('history');
         else if (UI.route.name === 'exercise') DS.go(UI.exBack || 'history');
+        else if (UI.route.name === 'adaptlog' || UI.route.name === 'planhistory') DS.go('settings');
         else DS.go('program');
         break;
 
@@ -1203,9 +1636,7 @@
 
       case 'goal': S.goal = t.dataset.v; DS.save(); render(); break;
       case 'days':
-        S.daysPerWeek = parseInt(t.dataset.v, 10);
-        if (S.buildMode === 'custom') DS.ensureCustomDays();
-        DS.save(); render();
+        DS.setDays(parseInt(t.dataset.v, 10));
         break;
 
       case 'setMode': {
@@ -1252,18 +1683,13 @@
         break;
 
       case 'setDays':
-        S.daysPerWeek = parseInt(t.dataset.v, 10);
-        if (S.buildMode === 'custom') DS.ensureCustomDays();
-        DS.save();
-        if (S.program) DS.generateProgram();
-        DS.toast('Программа пересобрана на ' + S.daysPerWeek + ' дня');
-        render();
+        DS.setDays(parseInt(t.dataset.v, 10));
+        DS.toast('Программа пересобрана на ' + S.daysPerWeek + ' дней');
         break;
 
       case 'start': {
         var day = S.program && S.program.days.filter(function (d) { return d.key === t.dataset.key; })[0];
         if (!day) break;
-        if (S.active && !confirm('Есть незавершённая тренировка. Начать новую?')) break;
         DS.startSession(day);
         break;
       }
@@ -1295,10 +1721,10 @@
         var idx = UI.sheet.idx;
         var exS = DS.byId(t.dataset.id);
         if (!exS) break;
-        dayS.items[idx] = DS.itemFrom(exS, dayS.items[idx].pats);
+        var swapped = DS.manualSwapItem(dayS, idx, t.dataset.id, 'Ручная замена пользователем');
         UI.sheet = null;
         DS.save(); render();
-        DS.toast('Упражнение заменено');
+        DS.toast(swapped ? 'Упражнение заменено' : 'Это упражнение уже есть в дне');
         break;
       }
 
@@ -1306,7 +1732,23 @@
         var dayA = currentDay();
         var exA = DS.byId(t.dataset.id);
         if (!dayA || !exA) break;
-        dayA.items.push(DS.itemFrom(exA));
+        if (dayA.items.some(function (x) { return DS.canonId(x.exId) === DS.canonId(exA.id); })) {
+          UI.sheet = null; DS.toast('Это упражнение уже в дне'); render(); break;
+        }
+        var newIt = DS.itemFrom(exA, [exA.pat]);
+        if (S.program && S.program.deload) {
+          var uncutA = newIt.sets, uncutR = newIt.rir;
+          newIt.sets = window.DSE.cutSetsFor(newIt.sets, S.program.deload.pct);
+          newIt.rir = Math.min(5, Math.max(newIt.rir || 0, D.METHOD.deload.minRir));
+          var bkpA = Array.isArray(S.program.deloadBackup) ? S.program.deloadBackup : [];
+          S.program.deloadBackup = bkpA;
+          var bdA = bkpA.filter(function (x) { return x && x.key === dayA.key; })[0];
+          var recA = { exId: newIt.exId, sets: uncutA, rir: uncutR };
+          if (bdA) bdA.sets.push(recA); else bkpA.push({ key: dayA.key, sets: [recA] });
+        }
+        dayA.items.push(newIt);
+        dayA.items = DS.orderItems(dayA.items);
+        if (S.program && window.DSE) window.DSE.ProgramGenerator.syncAnchors(S.program);
         UI.sheet = null;
         DS.save(); render();
         break;
@@ -1315,30 +1757,155 @@
       case 'delEx': {
         var dayD = currentDay();
         if (!dayD) break;
-        dayD.items.splice(parseInt(t.dataset.idx, 10), 1);
+        var remIdx = parseInt(t.dataset.idx, 10);
+        var removed = dayD.items[remIdx];
+        dayD.items.splice(remIdx, 1);
+        if (S.program && S.program.deloadBackup && removed) {
+          S.program.deloadBackup.forEach(function (bd) {
+            if (bd && bd.key === dayD.key && Array.isArray(bd.sets)) {
+              bd.sets = bd.sets.filter(function (x) { return x && x.exId !== removed.exId; });
+            }
+          });
+        }
+        if (S.program && window.DSE) window.DSE.ProgramGenerator.syncAnchors(S.program);
         if (!dayD.items.length) { DS.toast('В дне не осталось упражнений'); }
         DS.save(); render();
         break;
       }
 
+      case 'togglePin':
+        DS.togglePin(currentDay(), parseInt(t.dataset.idx, 10));
+        break;
+
       case 'regenDay':
-        if (!confirm('Пересобрать этот день? Текущие замены сбросятся.')) break;
         DS.regenerateDay(UI.dayKey);
         render();
-        DS.toast('День пересобран');
+        DS.toast('День пересобран: основные упражнения сохранены');
         break;
 
       case 'regen':
-        if (!confirm('Пересобрать программу? Ручные замены сбросятся, веса и история сохранятся.')) break;
         DS.generateProgram();
         render();
-        DS.toast('Программа пересобрана');
+        DS.toast('Программа пересобрана: веса и история сохранены');
         break;
 
       case 'refreshPlan':
-        DS.generateProgram();
+        DS.refreshPlan();
+        DS.toast('План обновлён: основные упражнения сохранены');
+        break;
+
+      case 'keepBlock':
+        DS.keepBlock();
+        DS.toast('Хорошо — вернёмся к обзору через неделю');
+        break;
+
+      case 'startNewBlock':
+        DS.startNewBlock();
+        DS.go('program');
+        DS.toast('Новый тренировочный блок начат');
+        break;
+
+      case 'cycleRir':
+        DS.cycleSetRir(parseInt(t.dataset.si, 10), parseInt(t.dataset.ri, 10));
+        break;
+
+      case 'setFeel':
+        DS.setSessionFeel(t.dataset.v, t.dataset.id || null);
+        break;
+
+      case 'acceptDeload':
+        DS.acceptDeload();
+        DS.toast('Разгрузка началась: подходы снижены');
+        break;
+
+      case 'postponeDeload':
+        DS.postponeDeload();
+        DS.toast('Разгрузка отложена');
+        break;
+
+      case 'declineDeload':
+        DS.declineDeload();
+        DS.toast('Продолжаем без разгрузки');
+        break;
+
+      case 'volView':
+        UI.volView = t.dataset.v || 'plan';
         render();
-        DS.toast('Новый план на 8 недель собран');
+        break;
+
+      case 'setRirMode':
+        DS.setRirMode(t.dataset.v);
+        break;
+
+      case 'toggleSetting':
+        if (t.dataset.k === 'debug') { S.settings.debug = !S.settings.debug; DS.save(); render(); }
+        else DS.toggleSetting(t.dataset.k);
+        break;
+
+      case 'setAutoMode':
+        DS.setAutoMode(t.dataset.v);
+        break;
+
+      case 'setLevel':
+        DS.setLevel(t.dataset.v || null);
+        break;
+
+      case 'profileCycle':
+        DS.profileCycle(t.dataset.field);
+        break;
+
+      case 'togglePriority':
+        DS.togglePriority(t.dataset.v);
+        break;
+
+      case 'applyRec':
+        DS.applyRecommendation(t.dataset.id);
+        break;
+
+      case 'dismissRec':
+        DS.dismissRecommendation(t.dataset.id);
+        break;
+
+      case 'cycleRpe':
+        DS.cycleSetRpe(parseInt(t.dataset.si, 10), parseInt(t.dataset.ri, 10));
+        break;
+
+      case 'setRpe':
+        DS.setSetRpe(parseInt(t.dataset.si, 10), parseInt(t.dataset.ri, 10), t.dataset.v === '' ? null : parseInt(t.dataset.v, 10));
+        break;
+
+      case 'entryPain':
+        DS.toggleEntryPain(parseInt(t.dataset.si, 10));
+        break;
+
+      case 'setActiveRecovery':
+        DS.setActiveRecovery(t.dataset.v === '' ? null : parseInt(t.dataset.v, 10));
+        break;
+
+      case 'setActiveSoreness':
+        DS.setActiveSoreness(t.dataset.v === '' ? null : parseInt(t.dataset.v, 10));
+        break;
+
+      case 'histPain':
+        DS.toggleHistPain(UI.detailId, t.dataset.id);
+        render();
+        break;
+
+      case 'setHistRecovery':
+        DS.setHistRecovery(t.dataset.hid || UI.detailId, t.dataset.v === '' ? null : parseInt(t.dataset.v, 10));
+        break;
+
+      case 'setHistSoreness':
+        DS.setHistSoreness(t.dataset.hid || UI.detailId, t.dataset.v === '' ? null : parseInt(t.dataset.v, 10));
+        break;
+
+      case 'restorePlanVersion':
+        DS.restorePlanVersion(t.dataset.id);
+        break;
+
+      case 'clearPain':
+        DS.clearPain(t.dataset.id);
+        render();
         break;
 
       case 'toggleSet':
@@ -1410,7 +1977,7 @@
       case 'startDeload':
         DS.startDeload();
         render();
-        DS.toast('Разгрузочная неделя: подходы минус 40%');
+        DS.toast('Разгрузка: подходы минус ' + D.METHOD.deload.cutPct + '%');
         break;
 
       case 'endDeload':
@@ -1439,7 +2006,26 @@
 
   app.addEventListener('input', function (ev) {
     var el = ev.target;
-    if (!el || el.tagName !== 'INPUT') return;
+    if (!el) return;
+
+    if (el.dataset && el.dataset.pnote) {
+      DS.setProfileNote(el.dataset.pnote, el.value);
+      return;
+    }
+    if (el.dataset && el.dataset.note) {
+      var nk = el.dataset.note;
+      if (nk === 'session' && S.active) S.active.comment = el.value;
+      else if (nk.indexOf('ex:') === 0 && S.active) {
+        var nsi = parseInt(nk.slice(3), 10);
+        if (S.active.entries[nsi]) S.active.entries[nsi].comment = el.value;
+      } else if (nk.indexOf('h:') === 0) {
+        var hId = nk.slice(2);
+        S.history.forEach(function (h) { if (h.id === hId) h.comment = el.value; });
+      }
+      DS.save();
+      return;
+    }
+    if (el.tagName !== 'INPUT') return;
 
     if (el.id === 'exq') {
       UI.pickQuery = el.value;
@@ -1454,6 +2040,11 @@
       var id = el.dataset.wid, k = el.dataset.k;
       S.weights[id] = S.weights[id] || { w: 0, r: 10 };
       S.weights[id][k] = k === 'w' ? DS.num(el.value, 0) : Math.round(DS.num(el.value, 10));
+      if (k === 'w') {
+        delete S.weights[id].targetR;
+        S.weights[id].manual = true;
+        if (S.progress && S.progress[id]) delete S.progress[id].targetR;
+      }
       DS.save();
       return;
     }
@@ -1463,7 +2054,13 @@
       var entry = S.active.entries[si];
       if (!entry || !entry.rows[ri]) return;
       entry.rows[ri][kk] = kk === 'w' ? DS.num(el.value, 0) : Math.round(DS.num(el.value, 0));
-      DS.save();
+      if (kk === 'w') {
+        entry.manual = true;
+        entry.manualW = true;
+        DS.markManualWeight(entry.exId, entry.rows[ri].w, entry.rows[ri].r);
+      } else {
+        DS.save();
+      }
     }
   });
 

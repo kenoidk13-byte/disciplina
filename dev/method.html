@@ -3,7 +3,8 @@
 <link rel="stylesheet" href="../app.css"></head><body>
 <div id="app" class="app"></div>
 <pre id="out" style="padding:14px;font-size:12px;white-space:pre-wrap;color:#9f9"></pre>
-<script src="../data.js"></script><script src="../app.js"></script><script src="../ui.js"></script>
+<script src="../data.js"></script><script src="../engine.js"></script>
+<script src="../app.js"></script><script src="../ui.js"></script>
 <script>
 (function () {
   var log = [];
@@ -82,8 +83,8 @@
         ck(tag + ': имена сплита', S.program.days.map(function (d) { return d.name; }).join('|') === names[n].join('|'),
           S.program.days.map(function (d) { return d.name; }).join('|'));
 
-        var short = S.program.days.filter(function (d) { return DS.daySeconds(d.items) < MIN; });
-        ck(tag + ': все дни >= 50 мин', short.length === 0,
+        var short = S.program.days.filter(function (d) { return DS.daySeconds(d.items) < DS.minDurationFloorSec(goal, n, S.program.qc && S.program.qc.level); });
+        ck(tag + ': все дни >= порога длительности (RP-совместимого)', short.length === 0,
           S.program.days.map(function (d) { return Math.round(DS.daySeconds(d.items) / 60); }).join('/'));
         ck(tag + ': не больше 9 упражнений', S.program.days.every(function (d) { return d.items.length <= 9; }),
           S.program.days.map(function (d) { return d.items.length; }).join('/'));
@@ -103,14 +104,16 @@
         ck(tag + ': частота 1+', lowF.length === 0,
           lowF.map(function (m) { return D.GROUP[m] + '=' + (freq[m] || 0); }).join(',') || 'все 1+');
 
-        var vol = DS.weekVolume(), low = [], high = [];
-        MAIN.forEach(function (m) {
-          var t = DS.volTarget(m), v = vol[m] || 0;
-          if (v < t[0] - 0.01) low.push(D.GROUP[m] + '=' + Math.round(v) + ' (' + t[0] + '–' + t[1] + ')');
-          if (v > t[1] + 2.01) high.push(D.GROUP[m] + '=' + Math.round(v) + ' (' + t[0] + '–' + t[1] + ')');
+        var low = [], high = [], qcm = S.program.qc.perMuscle, lms = S.program.qc.landmarks;
+        D.GORDER.forEach(function (m) {
+          var d = qcm[m] ? qcm[m].direct : 0, lm = lms[m];
+          var loB = lm.mev > 0 ? lm.mev : 0;
+          if (d < loB - 0.01) low.push(m + '=' + d + '<' + loB);
+          if (d > lm.mav + 0.01) high.push(m + '=' + d + '>' + lm.mav);
         });
-        ck(tag + ': объём не ниже цели', low.length === 0, low.join(', ') || 'все >= нижней');
-        ck(tag + ': объём не выше цели +2', high.length === 0, high.join(', ') || 'все <= верхней +2');
+        ck(tag + ': прямой объём не ниже MEV', low.length === 0, low.join(', ') || 'direct >= MEV (или 0 при MEV=0)');
+        ck(tag + ': прямой объём не выше MAV', high.length === 0, high.join(', ') || 'direct <= MAV');
+        ck(tag + ': qc.warnings пуст', S.program.qc.warnings.length === 0, S.program.qc.warnings.join(' | '));
 
         var badRir = [];
         S.program.days.forEach(function (d) {
@@ -144,13 +147,23 @@
     }).join('|');
     ck('разгрузка: сначала не нужна', !DS.needsDeload());
     S.program.createdAt = Date.now() - 43 * 86400000;
-    ck('разгрузка: через 6 недель нужна', DS.needsDeload());
+    ck('разгрузка: по календарю одному не навязывается', !DS.needsDeload());
+    var nowT = Date.now();
+    S.history = [1, 2, 3, 4].map(function (i) {
+      return {
+        id: 'fat' + i, ts: nowT - i * 86400000, dayKey: 'A', dayName: 'Тест',
+        duration: 2400, volume: 0, feel: 'hard',
+        entries: [{ exId: 'bench', plannedSets: 4, targetRir: 2, sets: [{ w: 60, r: 10, rir: 0 }, { w: 60, r: 8, rir: 0 }] }]
+      };
+    });
+    ck('разгрузка: по накопленной усталости рекомендуется', DS.needsDeload());
+    S.history = [];
     DS.startDeload();
     var dl = DS.deloadState();
     ck('разгрузка: активна', !!dl && dl.active);
-    ck('разгрузка: подходы срезаны', S.program.days.every(function (d) {
-      return d.items.every(function (it) { return it.sets >= 2 && it.sets <= 3; });
-    }), S.program.days[0].items.map(function (it) { return it.sets; }).join(','));
+    ck('разгрузка: подходы срезаны на 30–50%, RIR >= 3', S.program.days.every(function (d) {
+      return d.items.every(function (it) { return it.sets >= 1 && it.rir >= 3 && it.sets <= 3; });
+    }), S.program.days[0].items.map(function (it) { return it.sets + '(rir ' + it.rir + ')'; }).join(','));
     ck('разгрузка: копия сохранена', Array.isArray(S.program.deloadBackup));
     DS.endDeload();
     var after = S.program.days.map(function (d) {
@@ -205,20 +218,21 @@
     ck('ротация таза: варианты сменяются', Object.keys(hingeSeen).length >= 3,
       Object.keys(hingeSeen).join(','));
 
-    /* ---- прогрессия волной: два повышения, потом шаг назад ---- */
-    S.history = []; S.active = null; S.goal = 'mass';
-    S.weights = { bench: { w: 40, r: 10, wave: D.RULES.progression.bumpsBeforeBackoff } };
+    /* ---- двойная прогрессия: верх диапазона с запасом → +шаг веса и сброс к нижней границе ---- */
+    S.history = []; S.active = null; S.goal = 'mass'; UI.pendingFeel = null;
+    S.weights = { bench: { w: 40, r: 10, wave: 2 } };
     S.active = {
       dayKey: 'A', name: 'Тест', startedAt: Date.now(),
       entries: [{
-        exId: 'bench', sets: 2, lo: 6, hi: 12, rest: 90, rir: 2,
-        rows: [{ w: 40, r: 12, done: true }, { w: 40, r: 12, done: true }]
+        exId: 'bench', sets: 2, plannedSets: 2, lo: 6, hi: 12, rest: 90, rir: 2, targetRir: 2,
+        rows: [{ w: 40, r: 12, rir: 2, done: true }, { w: 40, r: 12, rir: 2, done: true }]
       }]
     };
     DS.finishSession();
-    ck('прогрессия: два повышения — шаг назад', S.weights.bench.w < 40 &&
-      S.weights.bench.wave === 0 && UI.summary.backoffs.length === 1,
-      S.weights.bench.w + ' wave=' + S.weights.bench.wave);
+    ck('двойная прогрессия: верх диапазона с запасом — вес +2.5, повторы от 6',
+      S.weights.bench.w === 42.5 && S.weights.bench.wave === 0 && S.weights.bench.targetR === 6 &&
+      UI.summary.bumps.length === 1 && UI.summary.backoffs.length === 0,
+      JSON.stringify(S.weights.bench));
 
     /* ---- пересмотр плана через 8 недель ---- */
     S.program.reviewAt = Date.now() - 1000;

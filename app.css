@@ -483,3 +483,69 @@ input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-
   :root{--line:#3A4143;--line2:#4E5759;--mut:#A6AFAA;--mut2:#99A39E}
   .card,.day,.ex-block,.goal-card,.mode-card,.pick,.wrow,.hitem,.bday{border-color:var(--line2)}
 }
+
+/* адаптивный слой (Этап 1): RIR, ощущения, якоря, вкладки объёма */
+.rirrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rirbtn{min-height:40px;min-width:64px;flex:1 1 64px;padding:6px 8px;border-radius:10px;
+  border:1px solid var(--line);background:var(--s2);color:var(--mut);font-size:12.5px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;text-align:center}
+.rirbtn.on{background:rgba(201,255,61,.12);border-color:rgba(201,255,61,.45);color:var(--acc)}
+.rirhint{margin-top:6px;font-size:11.5px}
+.rir-line{padding:0 0 10px;font-size:12px;color:var(--mut)}
+.feel-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.feel-btn{min-height:52px;border-radius:12px;border:1px solid var(--line2);background:var(--s2);
+  color:var(--txt);font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px}
+.feel-btn.on{background:var(--acc);border-color:var(--acc);color:var(--ink)}
+.feel-card{padding:14px}
+.anchor-tag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--acc);
+  background:rgba(201,255,61,.1);border-radius:5px;padding:1px 5px;margin-right:5px;vertical-align:1px}
+.pin-tag{display:inline-block;font-size:10px;font-weight:600;color:var(--txt2);
+  background:var(--s3);border-radius:5px;padding:1px 5px;margin-right:5px;vertical-align:1px}
+.pinbtn{color:var(--mut2)}
+.pinbtn.on{color:var(--acc);background:rgba(201,255,61,.1)}
+.pinbtn svg{width:18px;height:18px}
+.vol-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;max-width:100%}
+.vol-tabs .chip{padding:0 11px;font-size:12.5px;min-height:38px;max-width:100%}
+.chips-wrap{flex-wrap:wrap;padding:2px 0 4px;margin:0}
+.pitem{padding:4px 0 10px}
+.pitem+.pitem{border-top:1px solid var(--line);margin-top:6px}
+.pitem .prow{border-top:0;padding:10px 0 2px}
+.pwhy{margin-top:4px;font-size:12px}
+.holds{margin-top:14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--s1);padding:0 14px}
+.holds summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  cursor:pointer;font-size:13.5px;font-weight:600;color:var(--txt);list-style:none}
+.holds summary::-webkit-details-marker{display:none}
+.holds summary .chev svg{width:14px;height:14px;color:var(--mut)}
+.holds[open] summary .chev svg{transform:rotate(90deg)}
+.holds-b{padding-bottom:8px}
+.an-card{padding:14px}
+.an-card .mini{display:block;margin-top:4px;font-size:12px;color:var(--acc)}
+.an-card .hint{margin-top:8px}
+.screen-note{overflow-wrap:break-word}
+
+/* v.1.05: сенсорные цели 44px и адаптивные блоки */
+.btn44{min-height:44px !important;min-width:44px;}
+button.ex-head{min-height:44px}
+.sheet-grab{height:36px;min-height:36px}
+.pick-clear{min-width:36px;min-height:36px}
+.rpebtn{min-height:44px;min-width:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--s2);color:var(--txt);font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.rpebtn.on{border-color:rgba(201,255,61,.45);color:var(--acc)}
+.rperow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
+.note-inp{display:block;width:100%;max-width:100%;box-sizing:border-box;min-height:44px;background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--txt);overflow-wrap:anywhere;font-size:14px;font-family:inherit;margin-top:10px}
+.note-inp::placeholder{color:var(--mut2)}
+.why-ex,.qc-box{margin:12px 0;padding:0 14px;border:1px solid var(--line);border-radius:14px;background:var(--s1);min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.why-ex summary,.qc-box summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;font-size:14px;overflow-wrap:anywhere;list-style:none}
+.why-ex summary::-webkit-details-marker,.qc-box summary::-webkit-details-marker{display:none}
+.why-b,.qc-b{padding:0 0 12px;min-width:0}
+.why-item{padding:8px 0;border-top:1px solid var(--line)}
+.why-item b{display:block;font-size:13.5px;overflow-wrap:anywhere}
+.badge-pain{color:var(--dan);font-weight:600;overflow-wrap:anywhere;font-size:12px;margin-left:8px}
+.mode-card{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.mode-card .mode-t{min-width:0;overflow-wrap:anywhere}
+.adapt-card{overflow-wrap:anywhere;min-width:0;max-width:100%;box-sizing:border-box}
+.adapt-card .hint{margin-top:0}
+.log-item{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.log-item:first-child{border-top:0}
+.log-item .meta{font-size:12px;color:var(--mut2);margin-bottom:4px}
+.meta.rpe-line{padding:0 0 8px;font-size:12px;color:var(--mut)}
+.sess-flags{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
