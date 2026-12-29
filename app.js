@@ -790,6 +790,200 @@
     return !scope || scope.indexOf(primaryMuscle(ex)) !== -1;
   }
 
+  /* ---------------- паттерны и состав дня (анти-дубли движений) ---------------- */
+
+  var FRONT_DELT_IDS = { front_raise: 1, tt_mahi_shtangoi: 1, tt_mahi_vpered3: 1, upright_row: 1, tt_protiajka_petli: 1 };
+
+  function isFrontDelt(ex) {
+    return !!(ex && FRONT_DELT_IDS[ex.id]);
+  }
+
+  /* Грубый «кластер похожего движения» внутри мышцы: два упражнения из одного
+     кластера на бицепс/трицепс в одном дне не ставим (штанга+EZ+обратный или два
+     французских жима больше не попадаются вместе). */
+  function simCluster(ex) {
+    if (!ex) return '';
+    if (ex.pat === 'biceps') {
+      if (/hammer|molotok/i.test(ex.id)) return 'bi_hammer';
+      if (/incline_curl|conc_curl|scott|cable_curl/i.test(ex.id)) return 'bi_iso_bench';
+      return 'bi_curl';
+    }
+    if (ex.pat === 'triceps') {
+      if (/french|oh_ext|triceps_v_trenagere/i.test(ex.id)) return 'tri_french';
+      if (/kickback/i.test(ex.id)) return 'tri_kickback';
+      if (/cg_bench|jim_tricepc|dip_tri|diamond|otjimani|brysiev|lavki_szadi/i.test(ex.id)) return 'tri_press';
+      return 'tri_pushdown';
+    }
+    return ex.pat;
+  }
+
+  /* Правила состава дня. Все ограничения монотонны (лимит сверху / запрет пары),
+     поэтому проверка по префиксу эквивалентна проверке всего списка. */
+  function dayPatternOk(items, ex, opts) {
+    if (!ex) return false;
+    opts = opts || {};
+    if (opts.mine && (opts.mine.indexOf(primaryMuscle(ex)) === -1 || opts.mine.indexOf(ex.g) === -1)) return false;
+    var hpull = 0, vpull = 0, latIso = 0, hpush = 0, vpush = 0, chestIso = 0, deltIso = 0, rearDelt = 0, fd = 0,
+        hinge = 0, squat = 0, lunge = 0, quadIso = 0, hamIso = 0, gluteIso = 0, calves = 0, traps = 0, core = 0,
+        bi = 0, tri = 0, barRow = 0, i, e0;
+    var simUsed = {};
+    for (i = 0; i < (items || []).length; i++) {
+      e0 = byId(items[i].exId);
+      if (!e0) continue;
+      if (e0.pat === 'hpull') hpull++;
+      else if (e0.pat === 'vpull') vpull++;
+      else if (e0.pat === 'lat_iso') latIso++;
+      else if (e0.pat === 'hpush') hpush++;
+      else if (e0.pat === 'vpush') vpush++;
+      else if (e0.pat === 'chest_iso') chestIso++;
+      else if (e0.pat === 'delt_iso') deltIso++;
+      else if (e0.pat === 'rear_delt') rearDelt++;
+      else if (e0.pat === 'hinge') hinge++;
+      else if (e0.pat === 'squat') squat++;
+      else if (e0.pat === 'lunge') lunge++;
+      else if (e0.pat === 'quad_iso') quadIso++;
+      else if (e0.pat === 'ham_iso') hamIso++;
+      else if (e0.pat === 'glute_iso') gluteIso++;
+      else if (e0.pat === 'calves') calves++;
+      else if (e0.pat === 'traps') traps++;
+      else if (e0.pat === 'core') core++;
+      if (e0.id === 'bb_row' || e0.id === 'bb_row_rev') barRow++;
+      if (isFrontDelt(e0)) fd++;
+      if (e0.pat === 'biceps' || e0.pat === 'triceps') {
+        if (e0.pat === 'biceps') bi++; else tri++;
+        simUsed[simCluster(e0)] = 1;
+      }
+    }
+    var p = ex.pat;
+    if (p === 'biceps') {
+      if (bi + 1 > (opts.allowBi3 ? 3 : 2)) return false;
+      return !simUsed[simCluster(ex)];
+    }
+    if (p === 'triceps') {
+      if (tri + 1 > (opts.allowTri3 ? 3 : 2)) return false;
+      return !simUsed[simCluster(ex)];
+    }
+    if (p === 'hpull' || p === 'vpull') {
+      if (hpull + vpull + 1 > (opts.armsDay ? 1 : 2)) return false;
+      if ((ex.id === 'bb_row' || ex.id === 'bb_row_rev') && barRow >= 1) return false;
+      return true;
+    }
+    if (p === 'lat_iso') return latIso + 1 <= 1;
+    if (p === 'hpush') return hpush + 1 <= 2;
+    if (p === 'vpush') return vpush + 1 <= (opts.allowVpush2 ? 2 : 1) && fd === 0;
+    if (p === 'chest_iso') return chestIso + 1 <= (opts.chestOnly ? 3 : 2);
+    if (p === 'delt_iso') {
+      if (deltIso + 1 > 2 || deltIso + rearDelt + 1 > 4) return false;
+      if (isFrontDelt(ex) && (fd >= 1 || vpush >= 1 || hpush >= 1)) return false;
+      return true;
+    }
+    if (p === 'rear_delt') return rearDelt + 1 <= 2 && deltIso + rearDelt + 1 <= 4;
+    if (p === 'hinge') return hinge + 1 <= 1;
+    if (p === 'squat') return squat + 1 <= 2 && squat + lunge + 1 <= 2;
+    if (p === 'lunge') return lunge + 1 <= 1 && squat + lunge + 1 <= 2;
+    if (p === 'quad_iso') return quadIso + 1 <= 1;
+    if (p === 'ham_iso') return hamIso + 1 <= 1;
+    if (p === 'glute_iso') return gluteIso + 1 <= 2;
+    if (p === 'calves') return calves + 1 <= 1;
+    if (p === 'traps') return !opts.armsDay && traps + 1 <= (opts.allowTraps2 ? 2 : 1);
+    if (p === 'core') return core + 1 <= (opts.absOnly ? 2 : 1);
+    return true;
+  }
+
+  function dayItemsPatternOk(items, opts) {
+    var acc = [];
+    for (var i = 0; i < (items || []).length; i++) {
+      var ex = byId(items[i].exId);
+      if (!ex) return false;
+      if (hasChestShoulderConflict(acc, ex)) return false;
+      if (!dayPatternOk(acc, ex, opts || {})) return false;
+      acc.push({ exId: ex.id });
+    }
+    return true;
+  }
+
+  function canPlaceInDay(items, ex, opts, scope) {
+    if (!ex) return false;
+    if (scope && !inScope(ex, scope)) return false;
+    if (hasChestShoulderConflict(items, ex)) return false;
+    return dayPatternOk(items, ex, opts || {});
+  }
+
+  function dayOptsFromSpec(spec) {
+    spec = spec || {};
+    var nm = spec.name || '';
+    var o = {};
+    if (nm === 'Бицепс и трицепс') { o.armsDay = true; o.allowBi3 = true; o.allowTri3 = true; }
+    else if (nm === 'Руки и пресс') { o.allowBi3 = true; o.allowTri3 = true; }
+    else if (nm === 'Спина и бицепс') { o.allowBi3 = true; }
+    else if (nm === 'Грудь и трицепс') { o.allowTri3 = true; }
+    else if (nm === 'Плечи и трапеции') { o.allowVpush2 = true; o.allowTraps2 = true; }
+    if (spec.rp5) o.rp5 = true;
+    return o;
+  }
+
+  function customDayOpts(groups) {
+    var mg = migrateGroups(groups || []);
+    var order = CUSTOM_ORDER.filter(function (g) { return mg.indexOf(g) !== -1; });
+    var mine = musclesOf(order);
+    var main = order.filter(function (g) { return g !== 'abs'; });
+    var o = { mine: mine, custom: true };
+    if (main.length === 0) o.absOnly = true;
+    if (main.length === 1) {
+      if (main[0] === 'biceps') o.allowBi3 = true;
+      if (main[0] === 'triceps') o.allowTri3 = true;
+      if (main[0] === 'chest') o.chestOnly = true;
+    }
+    return o;
+  }
+
+  function customMainGroups(groups) {
+    var mg = migrateGroups(groups || []);
+    return CUSTOM_ORDER.filter(function (g) { return g !== 'abs' && mg.indexOf(g) !== -1; });
+  }
+
+  function customTargetN(groups) {
+    var main = customMainGroups(groups);
+    if (main.length === 0) return 2;
+    if (main.length === 1) {
+      if (main[0] === 'legs') return 6;
+      if (main[0] === 'back') return 6;
+      if (main[0] === 'biceps' || main[0] === 'triceps') return 3;
+      return 5;
+    }
+    if (main.length === 2) return 7;
+    return 7;
+  }
+
+  function dayOptsFor(d) {
+    if (!d) return {};
+    if (d.groups && d.groups.length) return customDayOpts(d.groups);
+    return dayOptsFromSpec({ name: d.name, scope: scopeForDay(d), rp5: !!d.rp5 });
+  }
+
+  function dayAllowsMuscle(d, m) {
+    var o = dayOptsFor(d);
+    if (o.mine && o.mine.indexOf(m) === -1) return false;
+    if (o.armsDay && m === 'traps') return false;
+    return true;
+  }
+
+  function pickScore(e, items, ctx, dayPrimary, cap) {
+    var s = needScore(e, ctx, dayPrimary, cap);
+    var hpushN = 0, gluteN = 0;
+    (items || []).forEach(function (it) {
+      var e0 = byId(it.exId);
+      if (!e0) return;
+      if (e0.pat === 'hpush') hpushN++;
+      if (e0.pat === 'glute_iso') gluteN++;
+    });
+    if (e.pat === 'triceps' && hpushN >= 1 && simCluster(e) === 'tri_press') s -= 45;
+    if (isFrontDelt(e)) s -= 90;
+    if (e.pat === 'glute_iso' && gluteN >= 1) s -= 40;
+    if (e.id === 'tt_nakloni_v_bok_ganteli') s -= 40;
+    return s;
+  }
+
   /* Верхняя граница подходов в упражнении — из схемы цели:
      база и изоляция имеют разные потолки (сайт: 3–5 и 2–4 подхода). */
   function itemCapFor(st, it) {
@@ -814,8 +1008,10 @@
   }
 
   function effItemCap(it) {
-    /* RP: 2–4 подхода на упражнение; также гарантирует срез до ≤3 в разгрузке. */
-    return 4;
+    /* Потолок подходов в одном упражнении: база до 5 (по схеме цели), изоляция до 4
+       (в силовой схеме — до 3). Используется при доборе длительности/MEV. */
+    var ex = it && byId(it.exId);
+    return ex && (isBase(ex) || ex.pat === 'calves' || ex.pat === 'biceps' || ex.pat === 'triceps') ? 5 : 4;
   }
 
   function dayDirectMap(items) {
@@ -837,10 +1033,12 @@
     var room = Math.floor(directMav(pm) - cur + 1e-6);
     if (room <= 0) return 0;
     var base = (isFinite(qSets) && qSets > 0) ? qSets : 3;
-    var init = Math.min(base, 2);
+    /* База стартует с 3 подходов (не выше qSets), изоляция — с 2: объём добирается
+       по мере нужды в MEV/длительности, а не «4 подхода ради минут» с первого шага. */
+    var init = isBase(ex) ? Math.min(base, 3) : Math.min(base, 2);
     if (pm === 'abs') {
       var nD = (ctx && ctx.totalDays) || dayCount();
-      init = nD >= 5 ? 1 : 2;
+      init = nD >= 4 ? 1 : 2;
       if (dayPrimary && (dayPrimary.abs || 0) > 0) init = 1;
     }
     return Math.max(1, Math.min(init, room));
@@ -859,10 +1057,17 @@
       if (!ex) continue;
       var pm = primaryMuscle(ex);
       if (muscleOnly && (Array.isArray(muscleOnly) ? muscleOnly.indexOf(pm) === -1 : pm !== muscleOnly)) continue;
+      if (it.sets >= effItemCap(it)) continue;
       if (ceilingFn && it.sets >= ceilingFn(it, pm)) continue;
       if ((baseDir[pm] || 0) + (dayDir[pm] || 0) + 1 > directMav(pm) + 0.01) continue;
       if (curSec + it.rest + SET_OVERHEAD > maxSec + 0.01) continue;
-      var sc = (it.sets < itemCap(it) ? 40 : 0) + (it.rest + SET_OVERHEAD) * 1.5 + (directMav(pm) - (baseDir[pm] || 0) - dayDir[pm]) * 2 - it.sets * 3;
+      /* Сначала добираем базу (длиннее отдых и полезнее движение), изоляцию — после
+         2 подходов только при необходимости длительности; пресс/икры — в последнюю очередь. */
+      var sc = (isBase(ex) ? 30 : 0) + (it.sets < 2 ? 40 : 0)
+        - (isBase(ex) ? 0 : Math.max(0, it.sets - 2) * 45) - it.sets * 10
+        + Math.max(0, directMav(pm) - (baseDir[pm] || 0) - dayDir[pm]) * 2
+        - (pm === 'abs' || pm === 'calves' ? 45 : 0) - (pm === 'traps' ? 10 : 0)
+        - (pm === 'shoulders' && !isBase(ex) ? Math.max(0, it.sets - 1) * 40 : 0);
       if (sc > bestScore) { bestScore = sc; best = it; }
     }
     if (!best) return false;
@@ -924,6 +1129,7 @@
           if (!ps.relaxCap && (dayPrimary[pm] || 0) >= groupCap(pm, cap)) return false;
           if (initSetsFor(e, scheme(e).sets, ctx, dayPrimary) <= 0) return false;
           if (hasChestShoulderConflict(items, e)) return false;
+          if (!dayPatternOk(items, e, ctx.dayOpts || {})) return false;
           return true;
         });
         if (pickAndTake(cands, items, dayIds, dayPrimary, ctx, cap, null)) break;
@@ -1047,12 +1253,50 @@
 
   function dayItemMaxFor(d) {
     if (d.rp5) return 8;
+    if (d.groups && d.groups.length) return 8;
     if (!d.groups && dayCount() === 5) return 8;
     return MAX_EX;
   }
 
   /* Добор недельного MEV только подходами в существующих упражнениях (потолок effItemCap = 4,
      недельный MAV и дневной maxSec соблюдаются). */
+  function tryAddMuscleSetInDay(d, m, maxSec, dirVol) {
+    var dm = dayDirectMap(d.items), base = {};
+    D.GORDER.forEach(function (mm) { base[mm] = (dirVol[mm] || 0) - dm[mm]; });
+    var capFn = function (it) { return effItemCap(it); };
+    var probe = d.items.map(function (it) { return { exId: it.exId, sets: it.sets, rest: it.rest }; });
+    if (addOneSetToDay(probe, base, maxSec, m, capFn)) {
+      return addOneSetToDay(d.items, base, maxSec, m, capFn);
+    }
+    /* день упёрся в maxSec: освобождаем место за счёт 1 подхода мышцы, которая
+       остаётся не ниже своего недельного MEV */
+    var freeCands = [];
+    d.items.forEach(function (it, idx) {
+      var ex = byId(it.exId);
+      if (!ex || it.sets <= 1) return;
+      var mm = primaryMuscle(ex);
+      if (mm === m) return;
+      if ((dirVol[mm] || 0) - 1 < directMev(mm) - 0.01) return;
+      freeCands.push({ idx: idx, exId: it.exId, cost: (mm === 'abs' ? 0 : (mm === 'calves' ? 5 : 20)) - it.sets });
+    });
+    freeCands.sort(function (a, b) { return a.cost - b.cost; });
+    for (var i = 0; i < freeCands.length; i++) {
+      var fc = freeCands[i];
+      var probe2 = d.items.map(function (it) { return { exId: it.exId, sets: it.sets, rest: it.rest }; });
+      probe2[fc.idx].sets--;
+      if (addOneSetToDay(probe2, base, maxSec, m, capFn)) {
+        /* повторяем ровно на реальных элементах */
+        var targetBefore = {};
+        d.items.forEach(function (it) { targetBefore[it.exId] = it.sets; });
+        d.items[fc.idx].sets--;
+        var okReal = addOneSetToDay(d.items, base, maxSec, m, capFn);
+        if (!okReal) { d.items[fc.idx].sets++; return false; }
+        return true;
+      }
+    }
+    return false;
+  }
+
   function topUpExistingMev(days, maxSec, mevOnlyMuscle) {
     D.GORDER.forEach(function (m) {
       if (mevOnlyMuscle && mevOnlyMuscle !== m) return;
@@ -1066,22 +1310,35 @@
         days.forEach(function (d) {
           var scM = scopeForDay(d);
           if (scM && scM.indexOf(m) === -1) return;
+          if (!dayAllowsMuscle(d, m)) return;
           var dm = dayDirectMap(d.items);
           if (!dm[m]) return;
           var sec = daySeconds(d.items);
           if (sec >= maxSec - 0.01) return;
           var base = {};
           D.GORDER.forEach(function (mm) { base[mm] = (dirVol[mm] || 0) - dm[mm]; });
+          var canAdd = d.items.some(function (it) { var e = byId(it.exId); return e && primaryMuscle(e) === m && it.sets < effItemCap(it); });
+          if (!canAdd) return;
           var probe = d.items.map(function (it) { return { exId: it.exId, sets: it.sets, rest: it.rest }; });
-          if (addOneSetToDay(probe, base, maxSec, m, function (it) { return effItemCap(it); })) {
+          var directFit = addOneSetToDay(probe, base, maxSec, m, function (it) { return effItemCap(it); });
+          if (!directFit && sec > maxSec - 700) {
+            /* проверим, поможет ли срез 1 подхода свободной мышцы */
+            for (var ii = 0; ii < d.items.length && !directFit; ii++) {
+              var e0 = byId(d.items[ii].exId);
+              if (!e0 || d.items[ii].sets <= 1 || primaryMuscle(e0) === m) continue;
+              if ((dirVol[primaryMuscle(e0)] || 0) - 1 < directMev(primaryMuscle(e0)) - 0.01) continue;
+              var p2 = d.items.map(function (it) { return { exId: it.exId, sets: it.sets, rest: it.rest }; });
+              p2[ii].sets--;
+              if (addOneSetToDay(p2, base, maxSec, m, function (it) { return effItemCap(it); })) directFit = true;
+            }
+          }
+          if (directFit) {
             var sc = (dm[m] < 4 ? 10 : 0) - sec * 0.01;
             if (sc > bestScore) { bestScore = sc; bestDay = d; }
           }
         });
         if (!bestDay) break;
-        var dm2 = dayDirectMap(bestDay.items), base2 = {};
-        D.GORDER.forEach(function (mm) { base2[mm] = (dirVol[mm] || 0) - dm2[mm]; });
-        if (!addOneSetToDay(bestDay.items, base2, maxSec, m, function (it) { return effItemCap(it); })) break;
+        if (!tryAddMuscleSetInDay(bestDay, m, maxSec, dirVol)) break;
       }
     });
   }
@@ -1118,7 +1375,7 @@
     /* 1) подходы в существующих упражнениях */
     topUpExistingMev(days, maxSec, null);
 
-    /* 2) новое упражнение в свободный слот дня (до dayItemMaxFor) */
+    /* 2) новое упражнение в свободный слот дня (до dayItemMaxFor, в рамках паттернов дня) */
     D.GORDER.forEach(function (m) {
       var mev = directMev(m);
       if (mev <= 0) return;
@@ -1129,26 +1386,29 @@
         var bestPick = null, bestPickScore = -Infinity;
         days.forEach(function (d) {
           if (d.items.length >= dayItemMaxFor(d)) return;
+          if (!dayAllowsMuscle(d, m)) return;
           var inScopeM = scopeForDay(d);
           if (inScopeM && inScopeM.indexOf(m) === -1) return;
           var ids = {};
           d.items.forEach(function (it) { ids[it.exId] = true; });
+          var optsD = dayOptsFor(d);
           ctx.pool.forEach(function (e) {
-            if (primaryMuscle(e) !== m || ids[e.id] || hasChestShoulderConflict(d.items, e)) return;
+            if (primaryMuscle(e) !== m || ids[e.id] || ctx.exUse[e.id]) return;
+            if (!canPlaceInDay(d.items, e, optsD, inScopeM)) return;
             var q = scheme(e);
             var room = Math.floor(directMav(m) - (dirVol[m] || 0) + 1e-6);
-            var want = Math.max(1, Math.min(q.sets || 2, 4, mev - (dirVol[m] || 0), room));
+            var want = Math.max(1, Math.min(q.sets || 2, isBase(e) ? 3 : 2, mev - (dirVol[m] || 0), room));
             var sps = q.rest + SET_OVERHEAD;
             var setsOk = want;
             if (daySeconds(d.items) + setsOk * sps > maxSec + 0.01) setsOk = Math.floor((maxSec - daySeconds(d.items)) / sps);
             if (setsOk < 1 || (dirVol[m] || 0) + setsOk > directMav(m) + 0.01) return;
-            var sc = (ctx.exUse[e.id] ? -1000 : 0) - daySeconds(d.items) * 0.01 + setsOk;
+            var sc = -daySeconds(d.items) * 0.01 + setsOk * 10 + (isBase(e) ? 6 : 0) - (e.pat === 'glute_iso' && d.items.some(function (x) { var xx = byId(x.exId); return xx && xx.pat === 'glute_iso'; }) ? 8 : 0);
             if (sc > bestPickScore) { bestPickScore = sc; bestPick = { d: d, e: e, sets: setsOk }; }
           });
         });
         if (!bestPick) break;
         var nit = itemFrom(bestPick.e, [bestPick.e.pat]);
-        nit.sets = Math.min(4, bestPick.sets);
+        nit.sets = Math.max(1, Math.min(effItemCap(nit), bestPick.sets));
         nit.rir = clamp(Math.round(nit.rir || 0), 0, 3);
         bestPick.d.items.push(nit);
         ctx.exUse[nit.exId] = (ctx.exUse[nit.exId] || 0) + 1;
@@ -1157,18 +1417,11 @@
     });
 
     /* 3) если дни уже полны по числу упражнений — обмен не-якорного/не-pinned пункта
-          на упражнение нужной мышцы с проверкой отсутствия регресса MEV/MAV на копии. */
+          на упражнение нужной мышцы с проверкой паттернов дня и MEV/MAV всех мышц. */
     for (var iter = 0; iter < 30; iter++) {
       var curDir = directVolOfDays(days), curDef = mevTotalDeficit(days);
       if (curDef <= 0.01) break;
-      var targetM = null, worstRatio = Infinity;
-      D.GORDER.forEach(function (m) {
-        var mev = directMev(m);
-        if (mev > 0 && (curDir[m] || 0) < mev && (mev - curDir[m]) / mev < worstRatio + 1e-9) {
-          /* выбираем мышцу с наибольшим абсолютным дефицитом */
-        }
-      });
-      var bestMDef = -1;
+      var targetM = null, bestMDef = -1;
       D.GORDER.forEach(function (m) {
         var mev = directMev(m), def = mev > 0 ? mev - (curDir[m] || 0) : 0;
         if (def > bestMDef + 1e-6) { bestMDef = def; targetM = m; }
@@ -1177,37 +1430,61 @@
       var m = targetM, accepted = null;
 
       for (var di = 0; di < days.length && !accepted; di++) {
-        var d = days[di], scM = scopeForDay(d);
+        var d = days[di], scM = scopeForDay(d), optsD = dayOptsFor(d);
         if (scM && scM.indexOf(m) === -1) continue;
+        if (!dayAllowsMuscle(d, m)) continue;
         var ids = {};
         d.items.forEach(function (it) { ids[it.exId] = true; });
-        for (var ii = 0; ii < d.items.length && !accepted; ii++) {
-          var old = d.items[ii];
-          if (old.anchor || old.pinned || old.sets <= 1) {
-            if (old.anchor || old.pinned) continue;
+        var idxOrder = [];
+        for (var ii0 = 0; ii0 < d.items.length; ii0++) idxOrder.push(ii0);
+        idxOrder.sort(function (ia, ib) {
+          function cost(ix) {
+            var itx = d.items[ix], exx = byId(itx.exId);
+            if (!exx || itx.anchor || itx.pinned) return 1e9;
+            var pmm = primaryMuscle(exx);
+            return (isBase(exx) ? 40 : 0) + Math.max(0, (curDir[pmm] || 0) - directMev(pmm)) * -2 + itx.sets * 3 + (pmm === 'abs' ? -5 : 0);
           }
+          return cost(ia) - cost(ib);
+        });
+        for (var iiPos = 0; iiPos < idxOrder.length && !accepted; iiPos++) {
+          var ii = idxOrder[iiPos];
+          var old = d.items[ii];
           if (old.anchor || old.pinned) continue;
           var oldEx = byId(old.exId);
           if (!oldEx || primaryMuscle(oldEx) === m) continue;
+          var restItems = d.items.filter(function (x) { return x !== old; });
           var cands = ctx.pool.filter(function (e) {
-            return primaryMuscle(e) === m && !ids[e.id] && inScope(e, scM) && !hasChestShoulderConflict(d.items.filter(function (x) { return x !== old; }), e);
+            return primaryMuscle(e) === m && !ids[e.id] && !ctx.exUse[e.id] && canPlaceInDay(restItems, e, optsD, scM);
           });
-          var freshC = cands.filter(function (e) { return !ctx.exUse[e.id]; });
-          var poolC = freshC.length ? freshC : cands;
-          poolC = poolC.slice().sort(function (a, b) { return (scheme(b).rest - scheme(a).rest) || (needScore(b, ctx, {}, 3) - needScore(a, ctx, {}, 3)); });
+          if (!cands.length) continue;
+          var poolC = cands.slice().sort(function (a, b) { return pickScore(b, restItems, ctx, {}, 3) - pickScore(a, restItems, ctx, {}, 3); });
           for (var pi = 0; pi < poolC.length && !accepted; pi++) {
-            var trial = days.map(function (dd) { return { key: dd.key, name: dd.name, items: dd.items.map(function (x) { return { exId: x.exId, sets: x.sets, rir: x.rir, lo: x.lo, hi: x.hi, rest: x.rest, anchor: x.anchor, pinned: x.pinned, role: x.role, trole: x.trole }; }) }; });
-            var nit = itemFrom(poolC[pi], [poolC[pi].pat]);
-            nit.sets = Math.max(1, Math.min(4, Math.round(mevTotalDeficit(days)), directMav(m)));
+            var trial = days.map(function (dd) {
+              return {
+                key: dd.key, name: dd.name, groups: dd.groups, rp5: dd.rp5,
+                items: dd.items.map(function (x) { return { exId: x.exId, sets: x.sets, rir: x.rir, lo: x.lo, hi: x.hi, rest: x.rest, pats: x.pats ? x.pats.slice() : [byId(x.exId).pat], anchor: x.anchor, pinned: x.pinned, role: x.role, trole: x.trole }; })
+              };
+            });
+            var ePick = poolC[pi];
+            var nit = itemFrom(ePick, [ePick.pat]);
+            var roomMavM = Math.max(1, Math.floor(directMav(m) - (curDir[m] || 0) + 1e-6));
+            var deficitM = Math.max(1, Math.round(directMev(m) - (curDir[m] || 0)));
+            nit.sets = Math.max(1, Math.min(effItemCap(nit), isBase(ePick) ? 3 : 2, deficitM, roomMavM));
             nit.rir = clamp(Math.round(nit.rir || 0), 0, 3);
             nit.anchor = false; nit.pinned = false;
             trial[di].items[ii] = nit;
+            if (!dayItemsPatternOk(trial[di].items, optsD)) continue;
+            var scopeOk = trial[di].items.every(function (x) {
+              var xe = byId(x.exId);
+              return xe && (!scM || scM.indexOf(primaryMuscle(xe)) !== -1) && dayAllowsMuscle(d, primaryMuscle(xe));
+            });
+            if (!scopeOk) continue;
             trimDayToMaxDuration([trial[di]], maxSec);
             topUpExistingMev(trial, maxSec, m);
             topUpExistingMev(trial, maxSec, null);
             var newDef = mevTotalDeficit(trial);
-            if (newDef < curDef - 0.01 && mevOthersSafe(trial, m) && (directVolOfDays(trial)[m] || 0) <= directMav(m) + 0.01) {
-              /* сохраняем метаданные дня, меняем только items */
+            if (newDef < curDef - 0.01 && mevOthersSafe(trial, m) && (directVolOfDays(trial)[m] || 0) <= directMav(m) + 0.01 &&
+                dayItemsPatternOk(trial[di].items, optsD)) {
               accepted = trial.map(function (td) { return td.items; });
             }
           }
@@ -1277,8 +1554,10 @@
     return n;
   }
 
-  function forceItemOne(items, dayIds, dayPrimary, ctx, ex, slotPats) {
+  function forceItemOne(items, dayIds, dayPrimary, ctx, ex, slotPats, allowUsed) {
     if (!ex || dayIds[ex.id]) return false;
+    if (!allowUsed && ctx && ctx.exUse && ctx.exUse[ex.id]) return false;
+    if (!canPlaceInDay(items, ex, (ctx && ctx.dayOpts) || {}, (ctx && ctx.dayScope) || null)) return false;
     var pm = primaryMuscle(ex);
     var cnt = 0;
     for (var k in ctx.exUse) if (ctx.exUse[k] && byId(k) && primaryMuscle(byId(k)) === pm) cnt += ctx.exUse[k];
@@ -1293,9 +1572,10 @@
     return true;
   }
 
-  function addItemForDuration(d, dayIdx, days, dirVol, maxSec, freshOnly, relaxCap) {
+  function addItemForDuration(d, dayIdx, days, dirVol, maxSec, freshOnly, relaxCap, durExtra) {
     if (d.items.length >= dayItemMaxFor(d)) return false;
-    var scope = scopeForDay(d);
+    var scope = scopeForDay(d), optsD = dayOptsFor(d);
+    if (durExtra) optsD.durExtra = true;
     var ids = {};
     d.items.forEach(function (it) { ids[it.exId] = true; });
     var cap = 3;
@@ -1306,10 +1586,10 @@
     });
     var cands = pool().filter(function (e) {
       var pm = primaryMuscle(e);
-      if (ids[e.id] || !inScope(e, scope) || hasChestShoulderConflict(d.items, e)) return false;
-      if (freshOnly && exUseCountInDays(days, e.id) > 0) return false;
+      if (ids[e.id] || !canPlaceInDay(d.items, e, optsD, scope)) return false;
+      if ((freshOnly || (!d.groups && !d.rp5) || d.rp5) && exUseCountInDays(days, e.id) > 0) return false;
       if (!relaxCap && (dayPrimary[pm] || 0) >= groupCap(pm, cap)) return false;
-      if (pm === 'abs' && (dayPrimary.abs || 0) >= 1) return false;
+      if (pm === 'abs' && !durExtra && (dayPrimary.abs || 0) >= 1) return false;
       if ((dirVol[pm] || 0) + 1 > directMav(pm) + 0.01) return false;
       var nForM = 0;
       days.forEach(function (dd) { (dd.items || []).forEach(function (it) { var x = byId(it.exId); if (x && primaryMuscle(x) === pm) nForM++; }); });
@@ -1319,14 +1599,15 @@
     var ordered = cands.slice().sort(function (a, b) {
       var pa = primaryMuscle(a), pb = primaryMuscle(b);
       var ra = directMav(pa) - (dirVol[pa] || 0), rb = directMav(pb) - (dirVol[pb] || 0);
-      return rb - ra || (scheme(b).rest - scheme(a).rest);
+      var sa = scheme(a), sb = scheme(b);
+      return (isBase(b) ? 1 : 0) - (isBase(a) ? 1 : 0) || (sb.rest + SET_OVERHEAD) - (sa.rest + SET_OVERHEAD) || rb - ra;
     });
     for (var i = 0; i < ordered.length; i++) {
       var e = ordered[i], q = scheme(e), pm = primaryMuscle(e);
       var sps = q.rest + SET_OVERHEAD;
       var roomSets = Math.floor(directMav(pm) - (dirVol[pm] || 0) + 1e-6);
       var maxFit = Math.floor((maxSec - daySeconds(d.items)) / sps + 1e-6);
-      var addSets = Math.min(2, q.sets || 2, roomSets, maxFit);
+      var addSets = Math.min(isBase(e) ? 3 : 2, q.sets || 2, roomSets, maxFit, effItemCap({ exId: e.id }));
       if (addSets < 1) continue;
       var it = itemFrom(e, [e.pat]);
       it.sets = addSets;
@@ -1340,18 +1621,38 @@
 
   /* Поиск донора: перенос 1 подхода мышцы m из дня donor в целевой день.
      Недельный direct[m] не меняется — MEV/MAV сохраняются автоматически. */
-  function findDonorTransfer(days, targetIdx, maxSec, ceilingFn, allowBelowMinDonor) {
+  /* Перенос 1 подхода мышцы pm от дня-донора к короткому дню: недельный direct[pm],
+      weekVolume, MEV, MAV и частота не меняются (подход не теряется, а переезжает). */
+  function findDonorTransfer(days, targetIdx, maxSec, ceilingFn, floorSec, allowNewItem) {
     var target = days[targetIdx];
     var tSec = daySeconds(target.items);
-    var targetDir = dayDirectMap(target.items);
-    var targetOther = otherDaysDirect(days, targetIdx);
     var scope = scopeForDay(target);
+    var optsT = dayOptsFor(target);
+    optsT.durExtra = true;
+    var targetIds = {};
+    target.items.forEach(function (it) { targetIds[it.exId] = true; });
     var best = null, bestGain = -Infinity;
+    var poolArr = pool();
+
+    function newCandFor(pm) {
+      var found = null, bestSc = -Infinity;
+      for (var k = 0; k < poolArr.length; k++) {
+        var e2 = poolArr[k];
+        if (primaryMuscle(e2) !== pm || targetIds[e2.id]) continue;
+        if (exUseCountInDays(days, e2.id) > 0) continue;
+        if (!canPlaceInDay(target.items, e2, optsT, scope)) continue;
+        var sps2 = scheme(e2).rest + SET_OVERHEAD;
+        var sc2 = sps2 - (e2.pat === 'calves' || e2.pat === 'core' ? 40 : 0);
+        if (sc2 > bestSc) { bestSc = sc2; found = e2; }
+      }
+      return found;
+    }
 
     for (var di = 0; di < days.length; di++) {
       if (di === targetIdx) continue;
       var donor = days[di];
       var dSec = daySeconds(donor.items);
+      if (dSec < floorSec - 0.01) continue;
       for (var ii = 0; ii < donor.items.length; ii++) {
         var it = donor.items[ii];
         if (it.sets <= 1) continue;
@@ -1359,7 +1660,14 @@
         if (!ex) continue;
         var pm = primaryMuscle(ex);
         if (scope && scope.indexOf(pm) === -1) continue;
-        /* в целевом дне должно быть упражнение этой мышцы, способное принять подход */
+        if (!dayAllowsMuscle(target, pm)) continue;
+        if (!canPlaceInDay(target.items.concat([]), ex, optsT, scope) && target.items.every(function (tit) { return primaryMuscle(byId(tit.exId)) !== pm; })) {
+          /* проверим ниже через newCandFor */
+        }
+        var spsD = it.rest + SET_OVERHEAD;
+        var afterDonor = dSec - spsD;
+        if (afterDonor < floorSec - 0.01) continue;
+
         var tItem = null;
         for (var ti = 0; ti < target.items.length; ti++) {
           var tit = target.items[ti], tex = byId(tit.exId);
@@ -1368,36 +1676,37 @@
             if (!tItem || (tit.rest + SET_OVERHEAD) > (tItem.rest + SET_OVERHEAD)) tItem = tit;
           }
         }
-        if (!tItem) continue;
-        var spsD = it.rest + SET_OVERHEAD, spsT = tItem.rest + SET_OVERHEAD;
-        var afterDonor = dSec - spsD;
+        if (!tItem && (!allowNewItem || target.rp5 || target.items.length >= dayItemMaxFor(target))) continue;
+        var newEx = null;
+        if (!tItem) {
+          newEx = newCandFor(pm);
+          if (!newEx) continue;
+        }
+        var spsT = tItem ? (tItem.rest + SET_OVERHEAD) : (scheme(newEx).rest + SET_OVERHEAD);
+        if (tSec + spsT > maxSec + 0.01) continue;
         var afterTarget = tSec + spsT;
         var newMin = Math.min(afterDonor, afterTarget);
-        /* строгий рост минимума минимум на 5 сек (все длительности кратны 5 сек) —
-           исключает качели и гарантирует конечное число шагов */
-        if (allowBelowMinDonor) {
-          if (newMin < tSec + 5 - 0.01) continue;
-        } else if (afterDonor < MIN_SESSION - 0.01) {
-          continue;
-        }
-        var gain = (newMin - tSec) * 10 + (afterTarget - tSec) * 0.1;
-        if (!allowBelowMinDonor && dSec < MIN_SESSION) gain -= 50;
-        if (gain > bestGain) { bestGain = gain; best = { it: it, tItem: tItem }; }
+        if (newMin < tSec + 5 - 0.01) continue;
+        var gain = (afterTarget - tSec) * 10 + (dSec - floorSec) * 0.05 + (tItem ? 0 : 15);
+        if (gain > bestGain) { bestGain = gain; best = { donorIt: it, tItem: tItem, newEx: newEx, spsD: spsD }; }
       }
     }
     return best;
   }
 
-  function waterFillPass(days, maxSec, ceilingFn, allowTransfer, allowBelowMinDonor, allowItems, doneAbove) {
+  function waterFillPass(days, maxSec, ceilingFn, allowTransfer, allowBelowMinDonor, allowItems, doneAbove, targetSec, durExtra) {
     var steps = 0, moved = 0;
-    var targetSec = MIN_SESSION;
-    while (steps++ < 600) {
-      /* самый короткий день, который ещё ниже цели и не исключён */
-      var bi = -1, bSec = Infinity;
+    targetSec = isFinite(targetSec) ? targetSec : minDurationFloorSec(S.goal, days.length, null);
+    while (steps++ < 900) {
+      /* день, больше всего отстающий от своего порога (по доле порога) */
+      var bi = -1, bRatio = Infinity;
       for (var i = 0; i < days.length; i++) {
         if (doneAbove && doneAbove[i]) continue;
         var s = daySeconds(days[i].items);
-        if (s < targetSec - 0.01 && s < bSec) { bSec = s; bi = i; }
+        if (s < targetSec - 0.01) {
+          var r = s / targetSec;
+          if (r < bRatio - 1e-9) { bRatio = r; bi = i; }
+        }
       }
       if (bi < 0) break;
       var d = days[bi];
@@ -1405,15 +1714,28 @@
       var grew = addOneSetToDay(d.items, other, maxSec, null, ceilingFn);
       if (!grew && allowItems && d.items.length < dayItemMaxFor(d)) {
         var dirVol = directVolOfDays(days);
-        grew = addItemForDuration(d, bi, days, dirVol, maxSec, true, false) ||
-               addItemForDuration(d, bi, days, dirVol, maxSec, true, true) ||
-               addItemForDuration(d, bi, days, dirVol, maxSec, false, true);
+        grew = addItemForDuration(d, bi, days, dirVol, maxSec, true, false, durExtra) ||
+               addItemForDuration(d, bi, days, dirVol, maxSec, true, true, durExtra) ||
+               addItemForDuration(d, bi, days, dirVol, maxSec, false, true, durExtra);
       }
       if (!grew && allowTransfer) {
-        var tr = findDonorTransfer(days, bi, maxSec, ceilingFn, allowBelowMinDonor);
+        var tr = findDonorTransfer(days, bi, maxSec, ceilingFn, targetSec, d.items.length < dayItemMaxFor(d));
         if (tr) {
-          tr.it.sets--;
-          tr.tItem.sets++;
+          tr.donorIt.sets--;
+          if (tr.tItem) {
+            tr.tItem.sets++;
+          } else if (tr.newEx && d.items.length < dayItemMaxFor(d)) {
+            var nit = itemFrom(tr.newEx, [tr.newEx.pat]);
+            nit.sets = 1;
+            nit.anchor = false; nit.pinned = false;
+            nit.rir = clamp(Math.round(nit.rir || 0), 0, 3);
+            d.items.push(nit);
+          } else {
+            tr.donorIt.sets++;
+            grew = false;
+            if (doneAbove) doneAbove[bi] = true;
+            continue;
+          }
           grew = true;
         }
       }
@@ -1427,20 +1749,251 @@
     return moved;
   }
 
+
+  /* Финальный точечный добор дней до порога длительности без нарушения паттернов,
+     scope, групп custom (ex.g и pm), глобальных дублей exId и недельных MEV/MAV.
+     Переносы подходов идут через снимок: любой шаг, ломающий инвариант, откатывается. */
+  function repairFloorDays(days, maxSec, floorSec) {
+    if (!days || !days.length) return;
+    function capIt(it) {
+      var ex = byId(it.exId);
+      if (!ex) return 1;
+      if (ex.pat === 'core') return 6;
+      if (ex.pat === 'traps') return 5;
+      if (isBase(ex) || ex.pat === 'biceps' || ex.pat === 'triceps' || ex.pat === 'calves') return 5;
+      return 4;
+    }
+    function snap() { return days.map(function (d) { return d.items.map(function (it) { return Object.assign({}, it); }); }); }
+    function rest(s) { for (var i = 0; i < days.length; i++) days[i].items = s[i].map(function (it) { return Object.assign({}, it); }); }
+    function maxN(d) { return d.rp5 ? 8 : Math.min(d.groups ? 8 : 9, dayItemMaxFor(d)); }
+    function localOk(d) {
+      if (!d.items.length || d.items.length > maxN(d)) return false;
+      if (d.rp5 && d.items.length !== 8) return false;
+      if (!dayItemsPatternOk(d.items, dayOptsFor(d))) return false;
+      var scope = scopeForDay(d), mine = d.groups && d.groups.length ? musclesOf(d.groups) : null;
+      var seen = {};
+      for (var i = 0; i < d.items.length; i++) {
+        var it = d.items[i], ex = byId(it.exId);
+        if (!ex || !Number.isInteger(it.sets) || it.sets < 1 || seen[it.exId]) return false;
+        seen[it.exId] = true;
+        if (scope && scope.indexOf(primaryMuscle(ex)) === -1) return false;
+        if (mine && (mine.indexOf(ex.g) === -1 || mine.indexOf(primaryMuscle(ex)) === -1)) return false;
+        if (!dayAllowsMuscle(d, primaryMuscle(ex))) return false;
+      }
+      return true;
+    }
+    function idCounts() {
+      var c = {};
+      days.forEach(function (d) { d.items.forEach(function (it) { c[it.exId] = (c[it.exId] || 0) + 1; }); });
+      return c;
+    }
+    function postOk(dirB, cntB) {
+      var dirA = directVolOfDays(days);
+      for (var i = 0; i < D.GORDER.length; i++) {
+        var m = D.GORDER[i], mev = directMev(m);
+        if ((dirA[m] || 0) > directMav(m) + 0.01) return false;
+        if ((dirB[m] || 0) >= mev - 0.01) { if ((dirA[m] || 0) < mev - 0.01) return false; }
+        else if ((dirA[m] || 0) < (dirB[m] || 0) - 0.01) return false;
+      }
+      var cntA = idCounts();
+      Object.keys(cntA).forEach(function (id) {});
+      for (var id in cntA) {
+        if (cntA[id] > Math.max(1, cntB[id] || 0)) return false;
+      }
+      for (var k = 0; k < days.length; k++) {
+        if (!localOk(days[k])) return false;
+        if (daySeconds(days[k].items) > maxSec + 0.01) return false;
+      }
+      return true;
+    }
+    function growSets(di, skipIdx, minGainOnly) {
+      var d = days[di], added = 0;
+      while (added++ < 60) {
+        var baseDir = otherDaysDirect(days, di), curSec = daySeconds(d.items);
+        var best = null, bestSc = -1e9;
+        for (var i = 0; i < d.items.length; i++) {
+          if (i === skipIdx) continue;
+          var it = d.items[i], ex = byId(it.exId);
+          if (!ex || it.sets >= capIt(it)) continue;
+          var pm = primaryMuscle(ex);
+          if ((baseDir[pm] || 0) + dayDirectMap(d.items)[pm] + 1 > directMav(pm) + 0.01) continue;
+          var sps = it.rest + SET_OVERHEAD;
+          if (curSec + sps > maxSec + 0.01) continue;
+          var sc = sps - (pm === 'abs' ? 30 : 0) - (pm === 'calves' ? 15 : 0) - (pm === 'traps' ? 10 : 0) - it.sets * 3;
+          if (sc > bestSc) { bestSc = sc; best = it; }
+        }
+        if (!best) break;
+        best.sets++;
+        if (minGainOnly && daySeconds(d.items) >= floorSec) break;
+      }
+    }
+    function newItemCandidates(di) {
+      var d = days[di];
+      if (d.rp5 || d.items.length >= maxN(d)) return [];
+      var scope = scopeForDay(d), opts = dayOptsFor(d), mine = d.groups && d.groups.length ? musclesOf(d.groups) : null;
+      var dir = directVolOfDays(days), out = [];
+      pool().forEach(function (e) {
+        var pm = primaryMuscle(e);
+        if (exUseCountInDays(days, e.id) > 0) return;
+        if (scope && scope.indexOf(pm) === -1) return;
+        if (mine && (mine.indexOf(e.g) === -1 || mine.indexOf(pm) === -1)) return;
+        if (!dayAllowsMuscle(d, pm)) return;
+        if (!canPlaceInDay(d.items, e, opts, scope)) return;
+        var room = Math.floor(directMav(pm) - (dir[pm] || 0) + 1e-6);
+        if (room < 1) return;
+        var sps = scheme(e).rest + SET_OVERHEAD;
+        out.push({ e: e, pm: pm, sps: sps, sets: Math.min(2, room), sc: sps * Math.min(2, room) - (pm === 'abs' ? 40 : 0) - (pm === 'calves' ? 20 : 0) });
+      });
+      out.sort(function (a, b) { return b.sc - a.sc; });
+      return out;
+    }
+    function addNewItem(di, cand) {
+      var d = days[di];
+      var it = itemFrom(cand.e, [cand.e.pat]);
+      it.sets = cand.sets;
+      it.rir = clamp(Math.round(it.rir || 0), 0, 3);
+      d.items.push(it);
+      d.items = orderItems(d.items);
+    }
+    function growViaNew(di, minTarget) {
+      var d = days[di];
+      for (var round = 0; round < 4 && daySeconds(d.items) < minTarget - 0.01; round++) {
+        var cands = newItemCandidates(di), done = false;
+        for (var i = 0; i < cands.length && i < 12; i++) {
+          var s0 = snap(), dirB = directVolOfDays(days), cntB = idCounts();
+          addNewItem(di, cands[i]);
+          if (daySeconds(d.items) <= maxSec + 0.01 && postOk(dirB, cntB)) { done = true; break; }
+          rest(s0);
+        }
+        if (!done) break;
+        growSets(di, -1, true);
+      }
+    }
+
+    for (var iter = 0; iter < 45; iter++) {
+      var bi = -1, bDef = 0.01;
+      for (var i = 0; i < days.length; i++) {
+        var def = floorSec - daySeconds(days[i].items);
+        if (def > bDef + 0.01) { bDef = def; bi = i; }
+      }
+      if (bi < 0) break;
+      var d = days[bi];
+
+      /* 1. Добор подходами в существующих упражнениях цели */
+      growSets(bi, -1, true);
+      if (daySeconds(d.items) >= floorSec - 0.01) continue;
+
+      /* 2. Сдвиг подходов внутри дня в более длинные по отдыху базовые движения (та же мышца) */
+      var shifted = true, shGuard = 0;
+      while (shifted && shGuard++ < 20) {
+        shifted = false;
+        for (var a = 0; a < d.items.length && !shifted; a++) {
+          var ia = d.items[a];
+          if (ia.sets <= 1) continue;
+          for (var b = 0; b < d.items.length; b++) {
+            if (a === b) continue;
+            var ib = d.items[b], ea = byId(ia.exId), eb = byId(ib.exId);
+            if (!ea || !eb || primaryMuscle(ea) !== primaryMuscle(eb)) continue;
+            var sa = ia.rest + SET_OVERHEAD, sb = ib.rest + SET_OVERHEAD;
+            if (sb <= sa || ib.sets >= capIt(ib)) continue;
+            if (daySeconds(d.items) - sa + sb > maxSec + 0.01) continue;
+            ia.sets--; ib.sets++;
+            shifted = true; break;
+          }
+        }
+      }
+      if (daySeconds(d.items) >= floorSec - 0.01) continue;
+
+      /* 3. Новое упражнение в короткий день (в пределах MAV и паттернов) */
+      growViaNew(bi, floorSec);
+      growSets(bi, -1, true);
+      if (daySeconds(d.items) >= floorSec - 0.01) continue;
+
+      /* 4. Перенос 1 подхода мышцы от донора к цели с восстановлением длительности донора */
+      for (var round = 0; round < 30 && daySeconds(days[bi].items) < floorSec - 0.01; round++) {
+        var tSec0 = daySeconds(days[bi].items), committed = false, tried = 0;
+        var donorPairs = [];
+        for (var di = 0; di < days.length; di++) {
+          if (di === bi) continue;
+          var dd = days[di], dSec = daySeconds(dd.items);
+          for (var ii = 0; ii < dd.items.length; ii++) {
+            var dit = dd.items[ii];
+            if (dit.sets >= 2) donorPairs.push({ di: di, ii: ii, slack: dSec - floorSec, sps: dit.rest + SET_OVERHEAD });
+          }
+        }
+        donorPairs.sort(function (x, y) { return (y.slack - x.slack) || (x.sps - y.sps); });
+        for (var dp = 0; dp < donorPairs.length && dp < 80 && !committed && tried < 48; dp++) {
+          var pr = donorPairs[dp];
+          var donIt0 = days[pr.di].items[pr.ii];
+          if (!donIt0 || donIt0.sets < 2) continue;
+          var dex = byId(donIt0.exId);
+          if (!dex) continue;
+          var pm = primaryMuscle(dex);
+          var tOpts = [];
+          for (var ti = 0; ti < days[bi].items.length; ti++) {
+            var tit = days[bi].items[ti], tex = byId(tit.exId);
+            if (tex && primaryMuscle(tex) === pm && tit.sets < capIt(tit)) tOpts.push({ exId: tit.exId, spsT: tit.rest + SET_OVERHEAD });
+          }
+          if (!tOpts.length) {
+            var td = days[bi], tScope = scopeForDay(td), tMine = td.groups && td.groups.length ? musclesOf(td.groups) : null;
+            var poolArr = pool(), foundN = 0;
+            for (var pi = 0; pi < poolArr.length && foundN < 3; pi++) {
+              var e2 = poolArr[pi];
+              if (primaryMuscle(e2) !== pm || exUseCountInDays(days, e2.id) > 0) continue;
+              if (tScope && tScope.indexOf(pm) === -1) continue;
+              if (tMine && (tMine.indexOf(e2.g) === -1 || tMine.indexOf(pm) === -1)) continue;
+              if (!dayAllowsMuscle(td, pm)) continue;
+              if (!canPlaceInDay(td.items, e2, dayOptsFor(td), tScope)) continue;
+              tOpts.push({ newCand: { e: e2, sets: 1 }, spsT: scheme(e2).rest + SET_OVERHEAD });
+              foundN++;
+            }
+          }
+          for (var to = 0; to < tOpts.length && !committed && tried < 48; to++) {
+            var tOpt = tOpts[to];
+            if (tSec0 + tOpt.spsT > maxSec + 0.01 || tOpt.spsT <= 0) continue;
+            tried++;
+            var s0 = snap(), dirB = directVolOfDays(days), cntB = idCounts();
+            days[pr.di].items[pr.ii].sets--;
+            if (tOpt.exId) {
+              for (var q = 0; q < days[bi].items.length; q++) if (days[bi].items[q].exId === tOpt.exId) days[bi].items[q].sets++;
+            } else if (tOpt.newCand) {
+              addNewItem(bi, { e: tOpt.newCand.e, sets: 1 });
+            }
+            if (daySeconds(days[bi].items) > tSec0 + 0.01 && daySeconds(days[bi].items) <= maxSec + 0.01) {
+              if (daySeconds(days[pr.di].items) < floorSec - 0.01) {
+                growSets(pr.di, pr.ii, true);
+                if (daySeconds(days[pr.di].items) < floorSec - 0.01) growViaNew(pr.di, floorSec);
+                if (daySeconds(days[pr.di].items) < floorSec - 0.01) growSets(pr.di, -1, true);
+              }
+              if (daySeconds(days[pr.di].items) >= floorSec - 0.01 && postOk(dirB, cntB)) {
+                days[bi].items = orderItems(days[bi].items);
+                days[pr.di].items = orderItems(days[pr.di].items);
+                committed = true;
+                break;
+              }
+            }
+            rest(s0);
+          }
+        }
+        if (!committed) break;
+      }
+    }
+    days.forEach(function (d) { d.items = orderItems(d.items); });
+  }
+
   function ensureMinDurationDays(days) {
     if (!days || !days.length) return;
     var maxSec = sessionMaxSec();
+    var floorSec = minDurationFloorSec(S.goal, days.length, null);
     var capEff = function (it) { return effItemCap(it); };
-    var capHigh = function (it) { return effItemCap(it); };
 
-    /* 1) добор из свободного недельного MAV без переносов */
-    waterFillPass(days, maxSec, capEff, false, false, true, []);
-    waterFillPass(days, maxSec, capHigh, false, false, true, []);
-    /* 2) переносы от дней, которые держат ≥50 минут, к коротким */
-    waterFillPass(days, maxSec, capEff, true, false, true, []);
-    waterFillPass(days, maxSec, capHigh, true, false, true, []);
-    /* 3) перераспределение между короткими днями — только если минимум строго растёт */
-    waterFillPass(days, maxSec, capHigh, true, true, true, []);
+    waterFillPass(days, maxSec, capEff, false, false, true, [], floorSec, false);
+    waterFillPass(days, maxSec, capEff, true, false, true, [], floorSec, true);
+    waterFillPass(days, maxSec, capEff, true, true, true, [], floorSec, true);
+    topUpExistingMev(days, maxSec, null);
+    trimMavDays(days);
+    repairFloorDays(days, maxSec, floorSec);
+    trimMavDays(days);
 
     days.forEach(function (d) { d.items = orderItems(d.items); });
   }
@@ -1488,7 +2041,17 @@
         if (!addOneSetToDay(day.items, otherDir, maxSec, m, function (it) { return effItemCap(it); })) break;
       }
     });
-    growDaySets(day.items, MIN_SESSION, maxSec, otherDir);
+    var flSec = minDurationFloorSec(S.goal, allDays.length, null);
+    growDaySets(day.items, flSec, maxSec, otherDir);
+    var guardF = 0;
+    while (daySeconds(day.items) < flSec - 0.01 && guardF++ < 8) {
+      var beforeN = day.items.length, beforeS = daySeconds(day.items);
+      var dirAll = directVolOfDays(allDays);
+      if (!addItemForDuration(day, 0, allDays, dirAll, maxSec, true, true, true) &&
+          !addItemForDuration(day, 0, allDays, dirAll, maxSec, false, true, true)) break;
+      growDaySets(day.items, flSec, maxSec, otherDir);
+      if (day.items.length === beforeN && daySeconds(day.items) === beforeS) break;
+    }
     trimDayToMaxDuration([day], maxSec);
     day.items = orderItems(day.items);
   }
@@ -1510,7 +2073,7 @@
     var mev = directMev(pm), mav = directMav(pm);
     var curDir = ctx.dirVol ? (ctx.dirVol[pm] || 0) : 0;
     var qSets = scheme(ex).sets;
-    var s = 0;
+    var s = isBase(ex) ? 16 : 0;
     if (mev > 0) {
       if (curDir < mev) s += (mev - curDir) * 14 + 20;
       else s += Math.max(0, mav - curDir) * 0.6;
@@ -1549,13 +2112,14 @@
     if (!cands || !cands.length) return false;
     var order = (ctx.order || {});
     var sorted = cands.slice().sort(function (a, b) {
-      return needScore(b, ctx, dayPrimary, cap) - needScore(a, ctx, dayPrimary, cap) ||
+      return pickScore(b, items, ctx, dayPrimary, cap) - pickScore(a, items, ctx, dayPrimary, cap) ||
         (order[a.id] || 0) - (order[b.id] || 0);
     });
     for (var i = 0; i < sorted.length; i++) {
       var e = sorted[i];
       if (dayIds[e.id]) continue;
-      if (hasChestShoulderConflict(items, e)) continue;
+      if (ctx && ctx.strictFresh && ctx.exUse && ctx.exUse[e.id]) continue;
+      if (!canPlaceInDay(items, e, (ctx && ctx.dayOpts) || {}, (ctx && ctx.dayScope) || null)) continue;
       if (takeScored(items, dayIds, dayPrimary, ctx, e, slotPats || [e.pat])) return true;
     }
     return false;
@@ -1597,6 +2161,8 @@
 
   function takeScored(items, dayIds, dayPrimary, ctx, ex, slotPats) {
     if (!ex || dayIds[ex.id]) return false;
+    if (ctx && ctx.strictFresh && ctx.exUse && ctx.exUse[ex.id]) return false;
+    if (!canPlaceInDay(items, ex, (ctx && ctx.dayOpts) || {}, (ctx && ctx.dayScope) || null)) return false;
     var item = itemFrom(ex, slotPats);
     item.sets = initSetsFor(ex, item.sets, ctx, dayPrimary);
     if (item.sets < 1 || overHigh(ex, ctx.vol, item.sets, ctx.dirVol)) return false;
@@ -1619,6 +2185,7 @@
       if (!relaxCap && (dayPrimary[pm] || 0) >= groupCap(pm, cap)) return false;
       if (initSetsFor(e, scheme(e).sets, ctx, dayPrimary) <= 0) return false;
       if (hasChestShoulderConflict(items || [], e)) return false;
+      if (!dayPatternOk(items || [], e, (ctx && ctx.dayOpts) || {})) return false;
       return true;
     });
   }
@@ -1665,8 +2232,14 @@
     var items = [], dayIds = {}, dayPrimary = {};
     var scope = spec.scope || null;
     var maxEx = spec.maxEx || 8;
-    var topCap = spec.rp5 ? 8 : Math.min(MAX_EX, maxEx || 8);
+    var topCap = spec.rp5 ? 8 : Math.min(MAX_EX, 7);
+    var minSlotN = spec.rp5 ? 8 : 7;
     var cap = spec.cap || 3;
+
+    var prevOpts = ctx.dayOpts, prevScope = ctx.dayScope, prevFresh = ctx.strictFresh;
+    ctx.dayOpts = dayOptsFromSpec(spec);
+    ctx.dayScope = scope;
+    ctx.strictFresh = true;
 
     seedAnchors(items, dayIds, dayPrimary, ctx, scope, cap, function (ex) {
       var slots = spec.slots || [];
@@ -1678,8 +2251,6 @@
 
     (spec.slots || []).forEach(function (slot) {
       if (items.length >= maxEx) return;
-      /* Порядок расширения поиска: сначала свежие по неделе и в пределах groupCap,
-         повторы между днями — только когда свежих упражнений уже нет. */
       var attempts = [
         { rc: false, au: false, fb: false },
         { rc: false, au: false, fb: true },
@@ -1690,6 +2261,12 @@
       ];
       for (var a = 0; a < attempts.length; a++) {
         var at = attempts[a];
+        if (at.au) {
+          if (items.length >= minSlotN) continue;
+          ctx.strictFresh = false;
+        } else {
+          ctx.strictFresh = true;
+        }
         var cands;
         if (!at.fb) {
           cands = slotCandidates(ctx, slot, dayIds, dayPrimary, scope, at.rc, cap, at.au, items);
@@ -1699,29 +2276,39 @@
             var pm = primaryMuscle(e);
             return !dayIds[e.id] && (at.au || !ctx.exUse[e.id]) && inScope(e, scope) &&
               ms.indexOf(pm) !== -1 && (at.rc || (dayPrimary[pm] || 0) < groupCap(pm, cap)) &&
-              initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 && !hasChestShoulderConflict(items, e);
+              initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 &&
+              canPlaceInDay(items, e, ctx.dayOpts, scope);
           });
         }
-        if (!cands.length) continue;
-        var h = hingeOptions(cands, slot);
-        if (h && h.length) {
-          var hp = lruPick(h, ctx);
-          if (hp && !dayIds[hp.id] && !hasChestShoulderConflict(items, hp) && takeScored(items, dayIds, dayPrimary, ctx, hp, slot.pats)) return;
+        if (cands.length) {
+          var h = hingeOptions(cands, slot);
+          if (h && h.length) {
+            var hp = lruPick(h, ctx);
+            if (hp && !dayIds[hp.id] && !hasChestShoulderConflict(items, hp) && takeScored(items, dayIds, dayPrimary, ctx, hp, slot.pats)) { ctx.strictFresh = true; return; }
+          }
+          if (pickAndTake(cands, items, dayIds, dayPrimary, ctx, cap, slot.pats)) { ctx.strictFresh = true; return; }
         }
-        if (pickAndTake(cands, items, dayIds, dayPrimary, ctx, cap, slot.pats)) return;
       }
-      if (items.length < maxEx) {
+      ctx.strictFresh = true;
+      if (items.length < minSlotN && items.length < maxEx) {
         var slotAll = ctx.pool.filter(function (e) {
-          return !dayIds[e.id] && slot.pats.indexOf(e.pat) !== -1 && inScope(e, scope) && !hasChestShoulderConflict(items, e);
+          return !dayIds[e.id] && slot.pats.indexOf(e.pat) !== -1 && canPlaceInDay(items, e, ctx.dayOpts, scope);
         });
-        var slotSorted = slotAll.slice().sort(function (a, b) { return needScore(b, ctx, dayPrimary, cap) - needScore(a, ctx, dayPrimary, cap); });
-        for (var si = 0; si < slotSorted.length; si++) {
-          if (forceItemOne(items, dayIds, dayPrimary, ctx, slotSorted[si], slot.pats)) return;
+        var slotSorted = slotAll.slice().sort(function (a, b) { return pickScore(b, items, ctx, dayPrimary, cap) - pickScore(a, items, ctx, dayPrimary, cap); });
+        var fi;
+        for (fi = 0; fi < slotSorted.length; fi++) {
+          if (!ctx.exUse[slotSorted[fi].id] && forceItemOne(items, dayIds, dayPrimary, ctx, slotSorted[fi], slot.pats, false)) break;
+        }
+        if (items.length < minSlotN) {
+          for (fi = 0; fi < slotSorted.length; fi++) {
+            if (forceItemOne(items, dayIds, dayPrimary, ctx, slotSorted[fi], slot.pats, true)) break;
+          }
         }
       }
     });
+    ctx.strictFresh = true;
 
-    /* добиваем до topCap (8) свежими упражнениями самых отстающих мышц */
+    /* добиваем до минимума (7 в 2–4д, 8 в rp5) свежими упражнениями отстающих мышц в рамках паттернов */
     var exGuard = 0;
     while (items.length < topCap && exGuard++ < 24) {
       var beforeN = items.length;
@@ -1735,36 +2322,41 @@
         var md = modes[mi];
         var extra = ctx.pool.filter(function (e) {
           var pm = primaryMuscle(e);
-          return !dayIds[e.id] && (!md.freshOnly || !ctx.exUse[e.id]) && inScope(e, scope) &&
+          return !dayIds[e.id] && (!md.freshOnly || !ctx.exUse[e.id]) &&
             (!md.relaxCap || (dayPrimary[pm] || 0) < groupCap(pm, cap)) &&
-            initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 && !hasChestShoulderConflict(items, e);
+            initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 &&
+            canPlaceInDay(items, e, ctx.dayOpts, scope);
         });
         if (!extra.length) continue;
-        /* не ставим второй пресс в день, пока есть другие группы с запасом MAV */
         var nonAbs = extra.filter(function (e) { return primaryMuscle(e) !== 'abs'; });
         if (nonAbs.length) extra = nonAbs;
         if (pickAndTake(extra, items, dayIds, dayPrimary, ctx, cap, null)) break;
       }
       if (items.length === beforeN) {
+        ctx.strictFresh = items.length >= minSlotN ? prevFresh : false;
         var fbAll = ctx.pool.filter(function (e) {
-          return !dayIds[e.id] && inScope(e, scope) && primaryMuscle(e) !== 'abs' && !hasChestShoulderConflict(items, e);
+          return !dayIds[e.id] && primaryMuscle(e) !== 'abs' && canPlaceInDay(items, e, ctx.dayOpts, scope);
         });
-        var fbSorted = fbAll.slice().sort(function (a, b) { return needScore(b, ctx, dayPrimary, cap) - needScore(a, ctx, dayPrimary, cap); });
+        var fbSorted = fbAll.slice().sort(function (a, b) { return pickScore(b, items, ctx, dayPrimary, cap) - pickScore(a, items, ctx, dayPrimary, cap); });
         for (var fi = 0; fi < fbSorted.length; fi++) {
-          if (forceItemOne(items, dayIds, dayPrimary, ctx, fbSorted[fi], [fbSorted[fi].pat])) break;
+          if (forceItemOne(items, dayIds, dayPrimary, ctx, fbSorted[fi], [fbSorted[fi].pat], !ctx.strictFresh)) break;
         }
         if (items.length === beforeN) {
           var fbAbs = ctx.pool.filter(function (e) {
-            return !dayIds[e.id] && inScope(e, scope) && !hasChestShoulderConflict(items, e);
+            return !dayIds[e.id] && canPlaceInDay(items, e, ctx.dayOpts, scope);
           });
           for (var ai = 0; ai < fbAbs.length; ai++) {
-            if (forceItemOne(items, dayIds, dayPrimary, ctx, fbAbs[ai], [fbAbs[ai].pat])) break;
+            if (forceItemOne(items, dayIds, dayPrimary, ctx, fbAbs[ai], [fbAbs[ai].pat], true)) break;
           }
         }
       }
+      ctx.strictFresh = true;
       if (items.length === beforeN) break;
     }
 
+    ctx.dayOpts = prevOpts;
+    ctx.dayScope = prevScope;
+    ctx.strictFresh = prevFresh;
     return orderItems(items);
   }
 
@@ -1871,51 +2463,65 @@
     var order = CUSTOM_ORDER.filter(function (g) { return groups.indexOf(g) !== -1; });
     if (!order.length) return [];
 
+    var optsC = customDayOpts(order);
+    var mine = optsC.mine;
+    var targetN = customTargetN(order);
     var cap = 3;
     var counts = {}, seq = [], guard = 0;
     order.forEach(function (g) { counts[g] = 0; });
-    while (seq.length < 7 && guard < 60) {
+    while (seq.length < targetN && guard < 80) {
       var g = order[seq.length % order.length];
       if (counts[g] < groupCap(g, CUSTOM_CAP[g] || 2)) { counts[g]++; seq.push(g); }
       guard++;
     }
 
-    var mine = musclesOf(groups);
-    var items = [], dayIds = {}, dayPrimary = {}, gi = {};
+    var prevOpts = ctx.dayOpts, prevScope = ctx.dayScope, prevFresh = ctx.strictFresh;
+    ctx.dayOpts = optsC;
+    ctx.dayScope = mine;
+
+    var items = [], dayIds = {}, dayPrimary = {};
     seedAnchors(items, dayIds, dayPrimary, ctx, mine, cap, function (ex) {
       var pm = primaryMuscle(ex);
-      if (mine.indexOf(pm) !== -1) return [ex.pat];
+      if (mine.indexOf(pm) !== -1 && mine.indexOf(ex.g) !== -1) return [ex.pat];
       return null;
     });
-    /* покрытие: каждая мышца выбранных групп с MEV>0 получает хотя бы одно упражнение,
-       чтобы недельный MEV набирался без выхода за потолок 4 подхода на упражнение */
+
+    /* Каждая выбранная группа получает упражнение (покрытие мышц с MEV > 0),
+       но только внутри выбранных групп и в рамках паттернов дня. */
     var covMuscles = mine.slice().filter(function (m) { return directMev(m) > 0; }).sort(function (a, b) {
-      return ((dayPrimary[a] || 0) - (dayPrimary[b] || 0)) || (directMev(b) - directMev(a));
+      return (directMev(b) - directMev(a)) || ((dayPrimary[a] || 0) - (dayPrimary[b] || 0));
     });
     covMuscles.forEach(function (m) {
-      if ((dayPrimary[m] || 0) > 0 || items.length >= 8) return;
+      if ((dayPrimary[m] || 0) > 0 || items.length >= targetN) return;
       var mc = ctx.pool.filter(function (e) {
-        return primaryMuscle(e) === m && !dayIds[e.id] && !hasChestShoulderConflict(items, e) &&
-          initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0;
+        return primaryMuscle(e) === m && !dayIds[e.id] &&
+          initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 &&
+          canPlaceInDay(items, e, ctx.dayOpts, mine);
       });
+      if (!mc.length) return;
       var fMc = fresh(mc, ctx);
       if (!pickAndTake(fMc, items, dayIds, dayPrimary, ctx, cap, null)) {
-        var sorted = mc.slice().sort(function (a, b) { return needScore(b, ctx, dayPrimary, cap) - needScore(a, ctx, dayPrimary, cap); });
-        for (var ci = 0; ci < sorted.length; ci++) if (forceItemOne(items, dayIds, dayPrimary, ctx, sorted[ci], [sorted[ci].pat])) break;
+        if (!pickAndTake(mc, items, dayIds, dayPrimary, ctx, cap, null)) {
+          var sorted = mc.slice().sort(function (a, b) { return pickScore(b, items, ctx, dayPrimary, cap) - pickScore(a, items, ctx, dayPrimary, cap); });
+          for (var ci = 0; ci < sorted.length; ci++) {
+            if (forceItemOne(items, dayIds, dayPrimary, ctx, sorted[ci], [sorted[ci].pat], true)) break;
+          }
+        }
       }
     });
 
+    var giCounter = {};
     seq.forEach(function (group) {
-      if (items.length >= 9) return;
-      var idx = gi[group] || 0;
-      gi[group] = idx + 1;
+      if (items.length >= targetN) return;
+      var idx = giNext(group);
       var pats = D.GROUP_PATS[group] || [];
       var pat = pats.length ? pats[idx % pats.length] : null;
       var muscles = groupMuscles(group);
 
       var inGroup = ctx.pool.filter(function (e) {
         return muscles.indexOf(primaryMuscle(e)) !== -1 && !dayIds[e.id] &&
-          !hasChestShoulderConflict(items, e) && initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0;
+          initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 &&
+          canPlaceInDay(items, e, ctx.dayOpts, mine);
       });
       var cands = pat ? inGroup.filter(function (e) { return e.pat === pat; }) : [];
       var f1 = fresh(cands, ctx);
@@ -1923,31 +2529,48 @@
       var okTry = pickAndTake(cTry, items, dayIds, dayPrimary, ctx, cap, pat ? [pat] : null);
       if (!okTry) {
         var cTry2 = fresh(inGroup, ctx);
-        pickAndTake(cTry2, items, dayIds, dayPrimary, ctx, cap, null);
+        if (!pickAndTake(cTry2, items, dayIds, dayPrimary, ctx, cap, null)) {
+          pickAndTake(inGroup, items, dayIds, dayPrimary, ctx, cap, null);
+        }
       }
     });
+    function giNext(group) {
+      var n = giCounter[group] || 0;
+      giCounter[group] = n + 1;
+      return n;
+    }
 
-    /* добиваем до 7–8 упражнений внутри выбранных групп */
+    /* Добор только до целевого числа упражнений и только выбранными группами. */
     var topGuard = 0;
-    while (items.length < 7 && topGuard++ < 16) {
+    while (items.length < targetN && topGuard++ < 16) {
       var beforeN = items.length;
       var extra = ctx.pool.filter(function (e) {
-        return !dayIds[e.id] && mine.indexOf(primaryMuscle(e)) !== -1 &&
-          !hasChestShoulderConflict(items, e) &&
-          (dayPrimary[primaryMuscle(e)] || 0) < groupCap(primaryMuscle(e), cap) &&
-          initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0;
+        var pm = primaryMuscle(e);
+        return !dayIds[e.id] && mine.indexOf(pm) !== -1 && mine.indexOf(e.g) !== -1 &&
+          (dayPrimary[pm] || 0) < groupCap(pm, cap) &&
+          initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0 &&
+          canPlaceInDay(items, e, ctx.dayOpts, mine);
       });
+      var nonAbsExtra = extra.filter(function (e) { return primaryMuscle(e) !== 'abs'; });
+      if (nonAbsExtra.length) extra = nonAbsExtra;
       var fExtra = fresh(extra, ctx);
-      if (!pickAndTake(fExtra, items, dayIds, dayPrimary, ctx, cap, null)) {
+      if (!pickAndTake(fExtra, items, dayIds, dayPrimary, ctx, cap, null) &&
+          !pickAndTake(extra, items, dayIds, dayPrimary, ctx, cap, null)) {
         var extraAny = ctx.pool.filter(function (e) {
-          return !dayIds[e.id] && mine.indexOf(primaryMuscle(e)) !== -1 &&
-            !hasChestShoulderConflict(items, e) && initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0;
+          return !dayIds[e.id] && canPlaceInDay(items, e, ctx.dayOpts, mine) &&
+            initSetsFor(e, scheme(e).sets, ctx, dayPrimary) > 0;
         });
-        pickAndTake(extraAny, items, dayIds, dayPrimary, ctx, cap, null);
+        var anySorted = extraAny.slice().sort(function (a, b) { return pickScore(b, items, ctx, dayPrimary, cap) - pickScore(a, items, ctx, dayPrimary, cap); });
+        for (var ai = 0; ai < anySorted.length; ai++) {
+          if (forceItemOne(items, dayIds, dayPrimary, ctx, anySorted[ai], [anySorted[ai].pat], true)) break;
+        }
       }
       if (items.length === beforeN) break;
     }
 
+    ctx.dayOpts = prevOpts;
+    ctx.dayScope = prevScope;
+    ctx.strictFresh = prevFresh;
     return orderItems(items);
   }
 
@@ -1969,10 +2592,23 @@
 
   function rpSplits5() {
     var src = (D.METHOD.rp && D.METHOD.rp.splits5) || [];
+    var slotPats = {
+      A: [['hpush'], ['hpush'], ['chest_iso'], ['chest_iso'], ['triceps'], ['triceps'], ['triceps'], ['core']],
+      B: [['vpull', 'hpull'], ['hpull', 'vpull'], ['lat_iso'], ['biceps'], ['biceps'], ['biceps'], ['traps'], ['core']],
+      C: [['squat', 'lunge'], ['squat', 'lunge'], ['quad_iso'], ['hinge'], ['ham_iso'], ['glute_iso'], ['calves'], ['core']],
+      D: [['vpush'], ['vpush'], ['delt_iso'], ['delt_iso'], ['rear_delt'], ['rear_delt'], ['traps'], ['core']]
+    };
     return src.map(function (sp) {
       var c = JSON.parse(JSON.stringify(sp));
       c.rp5 = true;
-      if (!c.maxEx) c.maxEx = 8;
+      c.maxEx = 8;
+      var sm = slotPats[c.key];
+      if (sm) {
+        c.slots = sm.map(function (pats, i) {
+          var old = (c.slots && c.slots[i]) || {};
+          return { pats: pats.slice(), t: old.t || '' };
+        });
+      }
       return c;
     });
   }
@@ -2136,15 +2772,15 @@
         var committedSeen = {}, nextItems = [];
         days.forEach(function (nd, i1) {
           var od1 = prev.days[i1], scM = scopeForDay(nd), reused = [], okAll = true, dayIdsN = {}, weekSeen = committedSeen;
+          var optsR = dayOptsFromSpec({ name: od1.name, scope: scM, rp5: od1.rp5 });
           (od1.items || []).forEach(function (o) {
             var ex = byId(o.exId);
             if (!ex || ex.pat === 'hinge') return;
             if (weekSeen[ex.id] || dayIdsN[ex.id] || !poolOkIds[ex.id] || !isAvailable(ex) || !isPainFree(ex)) { okAll = false; return; }
-            if (scM && scM.indexOf(primaryMuscle(ex)) === -1) { okAll = false; return; }
-            if (hasChestShoulderConflict(reused, ex)) { okAll = false; return; }
+            if (!canPlaceInDay(reused, ex, optsR, scM)) { okAll = false; return; }
             dayIdsN[ex.id] = true;
             var nit = JSON.parse(JSON.stringify(o));
-            nit.sets = Math.min(4, Math.max(1, Math.round(isFinite(o.sets) ? o.sets : 1)));
+            nit.sets = Math.min(effItemCap(nit), Math.max(1, Math.round(isFinite(o.sets) ? o.sets : 1)));
             nit.rir = clamp(Math.round(isFinite(o.rir) ? o.rir : 2), 0, 3);
             reused.push(nit);
           });
@@ -2152,7 +2788,7 @@
              детерминирован, после новой тренировки наименее использованный вариант меняется. */
           var hpList = hingePool.filter(function (e) {
             return !dayIdsN[e.id] && !weekSeen[e.id] && isAvailable(e) && isPainFree(e) &&
-              (!scM || scM.indexOf(primaryMuscle(e)) !== -1) && !hasChestShoulderConflict(reused, e);
+              canPlaceInDay(reused, e, optsR, scM);
           }).sort(function (a, b) {
             var la = isFinite(useLast[a.id]) ? useLast[a.id] : -1e15;
             var lb = isFinite(useLast[b.id]) ? useLast[b.id] : -1e15;
@@ -2167,11 +2803,13 @@
             var hp = hpList[hpIdx++];
             if (!hp) { okAll = false; return; }
             dayIdsN[hp.id] = true;
+            if (!canPlaceInDay(reused, hp, optsR, scM)) { okAll = false; return; }
             var nitH = itemFrom(hp, [hp.pat]);
-            nitH.sets = Math.min(4, Math.max(1, Math.round(isFinite(o.sets) ? o.sets : nitH.sets)));
+            nitH.sets = Math.min(effItemCap(nitH), Math.max(1, Math.round(isFinite(o.sets) ? o.sets : nitH.sets)));
             nitH.rir = clamp(Math.round(isFinite(o.rir) ? o.rir : nitH.rir), 0, 3);
             reused.push(nitH);
           });
+          if (!dayItemsPatternOk(reused, optsR)) okAll = false;
           var nonHingeN = (od1.items || []).filter(function (x) { var e0 = byId(x.exId); return e0 && e0.pat !== 'hinge'; }).length;
           if (okAll && reused.length >= 4 && nonHingeN >= 3 && reused.length === (od1.items || []).length) {
             reused.forEach(function (x) { committedSeen[x.exId] = true; });
@@ -2232,12 +2870,17 @@
         });
       });
     }
+    var rirFloor = 1;
+    try {
+      var lvF = DSE.UserProfile.assess(S).level;
+      rirFloor = lvF === 'beginner' ? 2 : (lvF === 'intermediate' ? 1 : 0);
+    } catch (eR) {}
     prog.days.forEach(function (d) {
       (d.items || []).forEach(function (it) {
         var ex = byId(it.exId);
         if (!DSE.validTrole(it.trole)) it.trole = DSE.troleFor(ex);
         if (!isFinite(it.rir)) it.rir = rirForItem(ex, null, S);
-        else it.rir = clamp(Math.round(it.rir), 0, 3);
+        it.rir = clamp(Math.max(Math.round(it.rir), rirFloor), 0, 3);
       });
     });
     DSE.ProgramGenerator.assignAnchors(prog, true);

@@ -498,10 +498,11 @@ var D = (function () {
     4: [
       { key: 'A', name: 'Ноги и икры', scope: ['quads', 'ham', 'glutes', 'calves', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['squat', 'lunge'], t: 'Приседание' },
+        { pats: ['squat', 'lunge'], t: 'Приседание / выпад' },
         { pats: ['quad_iso'], t: 'Квадрицепс' },
-        { pats: ['hinge', 'ham_iso'], t: 'Бицепс бедра' },
+        { pats: ['hinge'], t: 'Таз / задняя поверхность' },
+        { pats: ['ham_iso'], t: 'Бицепс бедра (изоляция)' },
         { pats: ['glute_iso'], t: 'Ягодицы' },
-        { pats: ['calves'], t: 'Икры' },
         { pats: ['calves'], t: 'Икры' },
         { pats: ['core'], t: 'Пресс' }
       ] },
@@ -512,24 +513,25 @@ var D = (function () {
         { pats: ['biceps'], t: 'Бицепс' },
         { pats: ['biceps'], t: 'Бицепс' },
         { pats: ['biceps'], t: 'Бицепс' },
-        { pats: ['traps'], t: 'Трапеции' },
         { pats: ['core'], t: 'Пресс' }
       ] },
       { key: 'C', name: 'Грудь и трицепс', scope: ['chest', 'triceps', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['hpush'], t: 'Жим' },
         { pats: ['hpush'], t: 'Жим' },
         { pats: ['chest_iso'], t: 'Грудь' },
+        { pats: ['chest_iso'], t: 'Грудь (2)' },
         { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['triceps'], t: 'Трицепс' },
-        { pats: ['triceps'], t: 'Трицепс' },
+        { pats: ['triceps'], t: 'Трицепс (2)' },
+        { pats: ['triceps'], t: 'Трицепс (3)' },
         { pats: ['core'], t: 'Пресс' }
       ] },
       { key: 'D', name: 'Плечи и трапеции', scope: ['shoulders', 'traps', 'abs'], cap: 5, maxEx: 8, slots: [
         { pats: ['vpush'], t: 'Жим' },
         { pats: ['vpush'], t: 'Жим' },
-        { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
-        { pats: ['delt_iso', 'rear_delt'], t: 'Плечи' },
+        { pats: ['delt_iso'], t: 'Средняя дельта' },
+        { pats: ['rear_delt'], t: 'Задняя дельта' },
         { pats: ['traps'], t: 'Трапеции' },
+        { pats: ['traps'], t: 'Трапеции (2)' },
         { pats: ['core'], t: 'Пресс' }
       ] }
     ]
