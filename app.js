@@ -2067,6 +2067,22 @@
     };
   }
 
+  function rotJitter(exId, seq) {
+    var hsh = 0, s = String(exId) + ':' + String(seq), i;
+    for (i = 0; i < s.length; i++) hsh = ((hsh << 5) - hsh + s.charCodeAt(i)) | 0;
+    return ((Math.abs(hsh) % 100) / 100) * 14;
+  }
+
+  function rotSeenPenalty(ex, wr) {
+    if (!wr.seen || wr.seen[ex.id] === undefined) return 0;
+    var ago = (wr.seq - 1) - wr.seen[ex.id]; /* 0 — на экране сейчас, 1 — показывали клик назад */
+    if (ago <= 0) return isBase(ex) ? 175 : 190;
+    if (ago === 1) return isBase(ex) ? 115 : 130;
+    if (ago === 2) return 70;
+    if (ago <= 4) return 30;
+    return 0;
+  }
+
   function needScore(ex, ctx, dayPrimary, cap) {
     if (!ex) return -1e9;
     var pm = primaryMuscle(ex);
@@ -2087,10 +2103,13 @@
     if (ctx.exUse && ctx.exUse[ex.id]) s -= 120;
     if (ctx.recent && ctx.recent[ex.id]) s -= 8;
     if (ctx.weekRotate) {
-      if (ctx.weekRotate.usedLast[ex.id]) s -= (isBase(ex) ? 24 : 55);
+      var wr = ctx.weekRotate;
       var wlu = ctx.lastUse && ctx.lastUse[ex.id];
       if (!wlu) s += 22;
-      else s += Math.min(20, Math.max(0, (ctx.weekRotate.now - wlu) / 86400000) * 1.4);
+      else s += Math.min(20, Math.max(0, (wr.now - wlu) / 86400000) * 1.4);
+      if (wr.manual && wr.seen) s -= rotSeenPenalty(ex, wr);
+      else if (wr.usedLast && wr.usedLast[ex.id]) s -= isBase(ex) ? 95 : 120;
+      if (wr.manual && wr.seq) s += rotJitter(ex.id, wr.seq);
     }
     if (ex.lvl > 2) s -= 2.5;
     s -= (EQ_PREF[ex.eq] || 0) * 1.5;
@@ -2142,7 +2161,18 @@
     cands = safe;
     var best = null, bestKey = null;
     cands.forEach(function (e) {
-      var key = [ctx.lastUse[e.id] || 0, ctx.useCount[e.id] || 0, ctx.order[e.id] || 0];
+      var lu = ctx.lastUse[e.id] || 0;
+      if (ctx.weekRotate) {
+        var wr = ctx.weekRotate, penDays = 0;
+        if (wr.manual && wr.seen) {
+          if (wr.seen[e.id] !== undefined) {
+            var ago = (wr.seq - 1) - wr.seen[e.id];
+            penDays = ago <= 0 ? 30 : (ago === 1 ? 20 : (ago === 2 ? 10 : (ago <= 4 ? 4 : 0)));
+          }
+        } else if (wr.usedLast && wr.usedLast[e.id]) penDays = 12;
+        lu += penDays * 86400000 + (wr.manual && wr.seq ? (rotJitter(e.id, wr.seq) * 360000) : 0);
+      }
+      var key = [lu, ctx.useCount[e.id] || 0, ctx.order[e.id] || 0];
       if (!bestKey || key[0] < bestKey[0] ||
           (key[0] === bestKey[0] && key[1] < bestKey[1]) ||
           (key[0] === bestKey[0] && key[1] === bestKey[1] && key[2] < bestKey[2])) {
@@ -2901,15 +2931,15 @@
 
 
   /* ---- Ротация недели (новый круг) ----
-     Оставляем закреплённые булавкой упражнения и 1 главную базу на крупную группу;
-     остальную базу и изоляцию меняем на давно не выполнявшиеся варианты тех же движений.
-     Группы мышц дней, порядок (orderItems), паттерны, MEV/MAV и длительность сохраняются. */
-  var ROT_BASE_GROUPS = [
-    { pats: ['squat', 'lunge'], muscles: ['quads', 'ham', 'glutes'] },
-    { pats: ['hpull', 'vpull'], muscles: ['back'] },
-    { pats: ['hpush'], muscles: ['chest'] },
-    { pats: ['vpush'], muscles: ['shoulders'] }
-  ];
+     Закреплённые булавкой упражнения остаются всегда. Из обычных упражнений
+     переносится максимум ОДНА база дня — и только иногда (около 40% случаев,
+     никогда два раза подряд). Всё остальное заменяется на давно не делавшееся. */
+  var ROT_MAIN_BASE_PATS = ['squat', 'lunge', 'hpull', 'vpull', 'hpush', 'vpush'];
+
+  function shouldKeepBaseThisTime(seedNum, dayIndex) {
+    var ph = (((seedNum + (dayIndex || 0) * 2) % 5) + 5) % 5;
+    return ph === 1 || ph === 3; /* {1,3} mod 5 — никогда не соседние значения */
+  }
 
   function specForRotatedDay(d, allDays) {
     var n = allDays.length;
@@ -2927,7 +2957,7 @@
     };
   }
 
-  function pickKeptForDay(d, opts, scope, poolIds) {
+  function pickKeptForDay(d, opts, scope, poolIds, keepBaseFlag) {
     var keep = [], keepIds = {};
     function tryAdd(it, asAnchor) {
       if (!it || keepIds[it.exId]) return;
@@ -2941,20 +2971,19 @@
       keepIds[it.exId] = true;
     }
     (d.items || []).forEach(function (it) { if (it.pinned) tryAdd(it, false); });
-    ROT_BASE_GROUPS.forEach(function (g) {
+    if (keepBaseFlag) {
       var best = null, bestRank = null;
       (d.items || []).forEach(function (it, idx) {
         if (keepIds[it.exId]) return;
         var ex = byId(it.exId);
-        if (!ex || g.pats.indexOf(ex.pat) === -1 || g.muscles.indexOf(primaryMuscle(ex)) === -1) return;
-        if (opts.mine && (opts.mine.indexOf(ex.g) === -1 || opts.mine.indexOf(primaryMuscle(ex)) === -1)) return;
-        var rank = [(it.anchor ? 0 : 1), g.pats.indexOf(ex.pat), idx];
-        if (!bestRank || rank[0] < bestRank[0] || (rank[0] === bestRank[0] && (rank[1] < bestRank[1] || (rank[1] === bestRank[1] && rank[2] < bestRank[2])))) {
+        if (!ex || !isBase(ex) || ROT_MAIN_BASE_PATS.indexOf(ex.pat) === -1) return;
+        var rank = [(it.anchor ? 0 : 1), idx];
+        if (!bestRank || rank[0] < bestRank[0] || (rank[0] === bestRank[0] && rank[1] < bestRank[1])) {
           best = it; bestRank = rank;
         }
       });
       if (best) tryAdd(best, true);
-    });
+    }
     return keep;
   }
 
@@ -3022,7 +3051,9 @@
     }
     var poolIds = {};
     ctx.pool.forEach(function (e) { poolIds[e.id] = true; });
-    var keep = pickKeptForDay(d, opts, scope, poolIds);
+    var wr = ctx.weekRotate || {};
+    var keepBaseFlag = shouldKeepBaseThisTime(wr.seedNum !== undefined ? wr.seedNum : 0, ctx.dayIndex || 0);
+    var keep = pickKeptForDay(d, opts, scope, poolIds, keepBaseFlag);
 
     var prevAnch = ctx.anchors, prevIdx = ctx.dayIndex;
     ctx.anchors = {};
@@ -3072,25 +3103,29 @@
       });
     });
     if (window.DSE && DSE.ProgramGenerator) {
-      DSE.ProgramGenerator.syncAnchors(prog);
+      DSE.ProgramGenerator.assignAnchors(prog, true);
     }
     prog.days.forEach(function (d) { d.items = orderItems(d.items); });
   }
 
-  function rotateCurrentWeek(ts, advanceWeek) {
+  function rotateCurrentWeek(ts, advanceWeek, opts) {
+    opts = opts || {};
+    var manual = !!opts.manual;
     var prev = S.program;
     if (!prev || !Array.isArray(prev.days) || !prev.days.length) return null;
     var oldCyc = ensureCycle(ts);
     var fromWeek = oldCyc.weekNum || 1;
     var mode = prev.mode || S.buildMode || 'auto';
+    var seq = (prev.rotSeq || 0) + 1;
     var ctx = newContext();
     var usedLast = {};
     prev.days.forEach(function (d) { (d.items || []).forEach(function (it) { usedLast[it.exId] = true; }); });
     S.history.forEach(function (h) {
       if (h.ts >= oldCyc.startedAt - 7 * 86400000) (h.entries || []).forEach(function (e) { usedLast[e.exId] = true; });
     });
-    ctx.weekRotate = { now: ts, usedLast: usedLast };
+    ctx.weekRotate = { now: ts, usedLast: usedLast, manual: manual, seq: seq, seedNum: manual ? seq : fromWeek, seen: null };
 
+    var rotSeenNext = manual ? {} : (prev.rotSeen || null);
     var oldItemsByKey = {};
     prev.days.forEach(function (d) { oldItemsByKey[d.key] = d.items.map(function (it) { return it.exId; }); });
     var days = prev.days.map(function (d, i) {
@@ -3098,13 +3133,31 @@
       if (d.groups) nd.groups = d.groups.slice();
       if (d.rp5) nd.rp5 = true;
       ctx.dayIndex = i;
+      var seenForDay = null;
+      if (manual) {
+        seenForDay = JSON.parse(JSON.stringify((prev.rotSeen && prev.rotSeen[d.key]) || {}));
+        (d.items || []).forEach(function (it) { seenForDay[it.exId] = seq - 1; });
+        for (var sk in seenForDay) if (Object.prototype.hasOwnProperty.call(seenForDay, sk) && (seq - seenForDay[sk]) > 5) delete seenForDay[sk];
+        ctx.weekRotate.seen = seenForDay;
+      } else {
+        ctx.weekRotate.seen = null;
+      }
       nd.items = buildRotatedDayItems(d, prev.days, mode, ctx);
+      if (manual) {
+        nd.items.forEach(function (it) { seenForDay[it.exId] = seq; });
+        rotSeenNext[d.key] = seenForDay;
+      }
       return nd;
     });
     ctx.dayIndex = null;
+    ctx.weekRotate = null;
     finalizeWeekVolumeAndDuration(days);
 
     S.program.days = days;
+    if (manual) {
+      S.program.rotSeq = seq;
+      S.program.rotSeen = rotSeenNext;
+    }
     if (advanceWeek) {
       S.program.cycle = { startedAt: ts + 1, weekNum: fromWeek + 1 };
     }
@@ -3122,7 +3175,7 @@
   function rotateWeekNow() {
     if (!S.program || !S.program.days || !S.program.days.length) return false;
     if (S.program.deload) { generateProgram({ preserveAnchors: true }); return true; }
-    rotateCurrentWeek(Date.now(), false);
+    rotateCurrentWeek(Date.now(), false, { manual: true });
     refreshQc(Date.now());
     save();
     return true;
@@ -3134,16 +3187,25 @@
     if (!d) return false;
     if (S.program.deload) { regenerateDay(key); return true; }
     var mode = S.program.mode || S.buildMode || 'auto';
+    var seq = (S.program.rotSeq || 0) + 1;
     var ctx = newContext();
     var usedLast = {};
     (d.items || []).forEach(function (it) { usedLast[it.exId] = true; });
-    ctx.weekRotate = { now: Date.now(), usedLast: usedLast };
+    var seenForDay = JSON.parse(JSON.stringify((S.program.rotSeen && S.program.rotSeen[key]) || {}));
+    (d.items || []).forEach(function (it) { seenForDay[it.exId] = seq - 1; });
+    for (var sk in seenForDay) if (Object.prototype.hasOwnProperty.call(seenForDay, sk) && (seq - seenForDay[sk]) > 5) delete seenForDay[sk];
+    ctx.weekRotate = { now: Date.now(), usedLast: usedLast, manual: true, seq: seq, seedNum: seq, seen: seenForDay };
     S.program.days.forEach(function (o) {
       if (o === d) return;
       (o.items || []).forEach(function (it) { ctx.exUse[it.exId] = (ctx.exUse[it.exId] || 0) + 1; });
     });
     ctx.dayIndex = S.program.days.indexOf(d);
     var items = buildRotatedDayItems(d, S.program.days, mode, ctx);
+    items.forEach(function (it) { seenForDay[it.exId] = seq; });
+    if (!S.program.rotSeen) S.program.rotSeen = {};
+    S.program.rotSeen[key] = seenForDay;
+    S.program.rotSeq = seq;
+    ctx.weekRotate = null;
     ctx.dayIndex = null;
     d.items = items;
     adjustSingleDayVolumeDuration(d, S.program.days);
@@ -3737,9 +3799,10 @@
 
   function refreshPlan() {
     if (!S.program) return;
-    generateProgram({ preserveAnchors: true });
-    if (!S.program) return;
     var now = Date.now();
+    if (S.program.deload) generateProgram({ preserveAnchors: true });
+    else rotateCurrentWeek(now, false, { manual: true });
+    if (!S.program) return;
     var nextReview = now + D.METHOD.block.minWeeks * 7 * 86400000;
     S.program.reviewAt = nextReview;
     if (S.program.block) S.program.block.reviewSnoozeUntil = nextReview;

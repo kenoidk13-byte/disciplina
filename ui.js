@@ -407,7 +407,7 @@
     return '<div class="note note-col"><div><b>Пора обновить план</b> ' +
       'Блок идёт ' + (bi ? bi.weeks : '—') + ' нед., тренировок в блоке: ' + (bi ? bi.sessions : 0) +
       ' (прогресс: ' + (cnt.progress || 0) + ', стабильно: ' + (cnt.stable || 0) + ', наблюдение за застоем: ' + ((cnt.stall || 0) + (cnt.possible_stall || 0)) + '). ' +
-      'Основные (якорные) упражнения и рабочие веса сохранятся — обновятся вспомогательные движения и акценты. Это мягкий обзор блока 4–6 недель, а не принудительная смена.' +
+      'Кнопка «Обновить план» подберёт новые упражнения: группы мышц, закреплённое булавкой и рабочие веса сохранятся, база может повториться максимум одна (и не каждый раз), остальное обновится.' +
       '</div><div class="note-actions">' +
       '<button class="btn ghost sm" data-act="refreshPlan">Обновить план</button>' +
       '<button class="btn ghost sm" data-act="keepBlock">Оставить план</button>' +
@@ -540,7 +540,7 @@
       '</div>' +
       '<p class="sub center mt-10">' +
       (S.buildMode === 'custom' ? 'Дни собраны по твоим группам мышц. ' : '') +
-      'Когда закончишь все ' + days.length + ' тренировки круга — начнётся новая неделя: группы и 1 главная база останутся, остальные упражнения обновятся.</p>' +
+      'Когда закончишь все ' + days.length + ' тренировки круга — начнётся новая неделя: группы останутся, одна база может повториться (но не каждую неделю), остальные упражнения обновятся.</p>' +
       '</div>';
   }
 
@@ -791,7 +791,7 @@
       circleCard = '<div class="note note-col" style="margin-bottom:14px"><div><b>Неделя ' + s.circle.fromWeek + ' закрыта — началась неделя ' + s.circle.toWeek + '!</b><br>' +
         (s.circle.deloadKept
           ? 'Идёт разгрузка: состав упражнений сохранён до конца разгрузки, отметки недели сброшены.'
-          : 'Галочки «сделано» сброшены. Группы мышц дней и 1 главная база на крупную группу оставлены, остальные упражнения заменены по ротации. Веса каждого упражнения запомнены.') +
+          : 'Галочки «сделано» сброшены. Группы мышц дней прежние: одна база могла повториться (не каждый раз), закреплённое оставлено, остальное заменено. Веса каждого упражнения запомнены.') +
         '</div></div>' +
         (!s.circle.deloadKept && chRows ? '<div class="sect"><span class="eyebrow">Что изменилось в днях</span><div class="card list">' + chRows + '</div></div>' : '');
     }
@@ -1685,7 +1685,18 @@
       case 'builderDone': {
         if (!builderValid()) { DS.toast('Выбери группы для каждого дня'); break; }
         DS.save();
-        DS.generateProgram();
+        var sameShape = false;
+        if (S.program && S.program.mode === S.buildMode && S.program.days && S.program.days.length) {
+          if (S.buildMode === 'custom') {
+            sameShape = S.program.days.length === S.customDays.length && S.program.days.every(function (d, i) {
+              return (d.groups || []).join(',') === (((S.customDays[i] || {}).groups || []).join(','));
+            });
+          } else {
+            sameShape = S.program.days.length === S.daysPerWeek;
+          }
+        }
+        if (sameShape && DS.rotateWeekNow && !S.program.deload) DS.rotateWeekNow();
+        else DS.generateProgram();
         DS.go(UI.builderBack || 'settings');
         DS.toast(S.buildMode === 'custom' ? 'Дни собраны по группам' : 'Программа пересобрана');
         break;
@@ -1796,13 +1807,13 @@
       case 'regenDay':
         if (DS.rotateDayNow) DS.rotateDayNow(UI.dayKey); else DS.regenerateDay(UI.dayKey);
         render();
-        DS.toast('День обновлён: главная база и закреплённое оставлены, остальное заменено');
+        DS.toast('День обновлён: закреплённое на месте, остальное подобрано заново');
         break;
 
       case 'regen':
         if (DS.rotateWeekNow) DS.rotateWeekNow(); else DS.generateProgram();
         render();
-        DS.toast('Новые упражнения подобраны: группы и главная база сохранены, веса на месте');
+        DS.toast('Упражнения обновлены: группы и рабочие веса сохранены');
         break;
 
       case 'refreshPlan':
