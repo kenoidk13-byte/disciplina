@@ -2086,6 +2086,12 @@
     if (dayPrimary && pm === 'abs' && (dayPrimary.abs || 0) >= 1) s -= 45;
     if (ctx.exUse && ctx.exUse[ex.id]) s -= 120;
     if (ctx.recent && ctx.recent[ex.id]) s -= 8;
+    if (ctx.weekRotate) {
+      if (ctx.weekRotate.usedLast[ex.id]) s -= (isBase(ex) ? 24 : 55);
+      var wlu = ctx.lastUse && ctx.lastUse[ex.id];
+      if (!wlu) s += 22;
+      else s += Math.min(20, Math.max(0, (ctx.weekRotate.now - wlu) / 86400000) * 1.4);
+    }
     if (ex.lvl > 2) s -= 2.5;
     s -= (EQ_PREF[ex.eq] || 0) * 1.5;
     s -= ((ctx.order && ctx.order[ex.id]) || 0) * 0.001;
@@ -2851,6 +2857,11 @@
       block: block
     };
     if (prev && isFinite(prev.lastDeloadAt)) prog.lastDeloadAt = prev.lastDeloadAt;
+    if (prevBlock && prev && prev.cycle && isFinite(prev.cycle.startedAt)) {
+      prog.cycle = { startedAt: prev.cycle.startedAt, weekNum: prev.cycle.weekNum || 1 };
+    } else {
+      prog.cycle = { startedAt: mondayStart(now), weekNum: 1 };
+    }
     /* Восстанавливаем настоящие якоря прошлого состава (не путая их с pinned),
        затем assignAnchors помечает якоря для оставшихся мышц дня. */
     if (prev && prev.mode === mode && Array.isArray(prev.days)) {
@@ -2886,6 +2897,261 @@
     DSE.ProgramGenerator.assignAnchors(prog, true);
     prog.days.forEach(function (d) { d.items = orderItems(d.items); });
     return prog;
+  }
+
+
+  /* ---- Ротация недели (новый круг) ----
+     Оставляем закреплённые булавкой упражнения и 1 главную базу на крупную группу;
+     остальную базу и изоляцию меняем на давно не выполнявшиеся варианты тех же движений.
+     Группы мышц дней, порядок (orderItems), паттерны, MEV/MAV и длительность сохраняются. */
+  var ROT_BASE_GROUPS = [
+    { pats: ['squat', 'lunge'], muscles: ['quads', 'ham', 'glutes'] },
+    { pats: ['hpull', 'vpull'], muscles: ['back'] },
+    { pats: ['hpush'], muscles: ['chest'] },
+    { pats: ['vpush'], muscles: ['shoulders'] }
+  ];
+
+  function specForRotatedDay(d, allDays) {
+    var n = allDays.length;
+    if (d.rp5 || n === 5) {
+      var r5 = rpSplits5();
+      for (var i = 0; i < r5.length; i++) if (r5[i].key === d.key) return r5[i];
+      if (n === 5) return r5[0];
+    }
+    var list = D.SPLITS[n] || D.SPLITS[3];
+    for (var j = 0; j < list.length; j++) if (list[j].key === d.key && list[j].name === d.name) return list[j];
+    for (var k = 0; k < list.length; k++) if (list[k].key === d.key) return list[k];
+    return {
+      key: d.key, name: d.name, scope: scopeForDay(d), maxEx: 8, cap: 3,
+      slots: (d.items || []).map(function (it) { var ex = byId(it.exId); return { pats: ex ? [ex.pat] : ['core'], t: '' }; })
+    };
+  }
+
+  function pickKeptForDay(d, opts, scope, poolIds) {
+    var keep = [], keepIds = {};
+    function tryAdd(it, asAnchor) {
+      if (!it || keepIds[it.exId]) return;
+      var ex = byId(it.exId);
+      if (!ex || !poolIds[ex.id] || !isAvailable(ex) || !isPainFree(ex)) return;
+      if (scope && !inScope(ex, scope)) return;
+      if (opts.mine && (opts.mine.indexOf(ex.g) === -1 || opts.mine.indexOf(primaryMuscle(ex)) === -1)) return;
+      var copy = JSON.parse(JSON.stringify(it));
+      if (asAnchor && ex.pat !== 'hinge') { copy.anchor = true; copy.role = 'anchor'; }
+      keep.push(copy);
+      keepIds[it.exId] = true;
+    }
+    (d.items || []).forEach(function (it) { if (it.pinned) tryAdd(it, false); });
+    ROT_BASE_GROUPS.forEach(function (g) {
+      var best = null, bestRank = null;
+      (d.items || []).forEach(function (it, idx) {
+        if (keepIds[it.exId]) return;
+        var ex = byId(it.exId);
+        if (!ex || g.pats.indexOf(ex.pat) === -1 || g.muscles.indexOf(primaryMuscle(ex)) === -1) return;
+        if (opts.mine && (opts.mine.indexOf(ex.g) === -1 || opts.mine.indexOf(primaryMuscle(ex)) === -1)) return;
+        var rank = [(it.anchor ? 0 : 1), g.pats.indexOf(ex.pat), idx];
+        if (!bestRank || rank[0] < bestRank[0] || (rank[0] === bestRank[0] && (rank[1] < bestRank[1] || (rank[1] === bestRank[1] && rank[2] < bestRank[2])))) {
+          best = it; bestRank = rank;
+        }
+      });
+      if (best) tryAdd(best, true);
+    });
+    return keep;
+  }
+
+  function ensureKeptInItems(items, keep, opts, scope) {
+    var keepMap = {};
+    keep.forEach(function (k) { keepMap[k.exId] = true; });
+    keep.forEach(function (k) {
+      var kEx = byId(k.exId);
+      if (!kEx) return;
+      if (scope && !inScope(kEx, scope)) return;
+      if (opts.mine && (opts.mine.indexOf(kEx.g) === -1 || opts.mine.indexOf(primaryMuscle(kEx)) === -1)) return;
+      var foundIdx = -1;
+      items.forEach(function (it, i) { if (it.exId === k.exId) foundIdx = i; });
+      if (foundIdx !== -1) {
+        if (k.pinned) items[foundIdx].pinned = true;
+        if (k.anchor && kEx.pat !== 'hinge') { items[foundIdx].anchor = true; items[foundIdx].role = 'anchor'; }
+        return;
+      }
+      var nk = itemFrom(kEx, [kEx.pat]);
+      nk.sets = clamp(Math.round(isFinite(k.sets) ? k.sets : nk.sets), 1, effItemCap(nk));
+      nk.rir = clamp(Math.round(isFinite(k.rir) ? k.rir : nk.rir), 0, 3);
+      nk.pinned = !!k.pinned;
+      nk.anchor = !!k.anchor && kEx.pat !== 'hinge';
+      nk.role = nk.anchor ? 'anchor' : (isBase(kEx) ? 'base' : 'iso');
+      if (!items.length) { items.push(nk); return; }
+      var slots = [];
+      items.forEach(function (it, idx) {
+        if (keepMap[it.exId]) return;
+        var ex = byId(it.exId);
+        if (!ex) return;
+        var s = 0;
+        if (ex.pat === kEx.pat) s -= 40;
+        if (primaryMuscle(ex) === primaryMuscle(kEx)) s -= 25;
+        else if (ex.g === kEx.g) s -= 10;
+        if (isBase(ex) === isBase(kEx)) s -= 5;
+        if (it.anchor && !it.pinned) s += 3;
+        slots.push({ idx: idx, s: s });
+      });
+      slots.sort(function (a, b) { return a.s - b.s || a.idx - b.idx; });
+      for (var si = 0; si < slots.length; si++) {
+        var idx2 = slots[si].idx;
+        var trial = items.slice();
+        trial.splice(idx2, 1);
+        var full = items.slice();
+        full.splice(idx2, 1, nk);
+        if (!canPlaceInDay(trial, kEx, opts, scope)) continue;
+        if (!dayItemsPatternOk(full, opts)) continue;
+        items = full;
+        break;
+      }
+    });
+    return items;
+  }
+
+  function buildRotatedDayItems(d, allDays, mode, ctx) {
+    var isCustom = mode === 'custom' && d.groups && d.groups.length;
+    var opts, scope, spec = null;
+    if (isCustom) {
+      opts = customDayOpts(d.groups);
+      scope = musclesOf(migrateGroups(d.groups));
+    } else {
+      spec = specForRotatedDay(d, allDays);
+      opts = dayOptsFromSpec(spec);
+      scope = spec.scope || scopeForDay(d);
+    }
+    var poolIds = {};
+    ctx.pool.forEach(function (e) { poolIds[e.id] = true; });
+    var keep = pickKeptForDay(d, opts, scope, poolIds);
+
+    var prevAnch = ctx.anchors, prevIdx = ctx.dayIndex;
+    ctx.anchors = {};
+    if (ctx.dayIndex === undefined || ctx.dayIndex === null) ctx.dayIndex = 0;
+    var items;
+    if (isCustom) items = buildCustomDay(d.groups, ctx);
+    else items = buildSplitDay(spec, ctx);
+    ctx.anchors = prevAnch;
+    ctx.dayIndex = prevIdx;
+
+    var builderItems = items.slice();
+    items = ensureKeptInItems(items, keep, opts, scope);
+    if (!dayItemsPatternOk(items, opts)) items = builderItems;
+
+    var keepMap = {};
+    keep.forEach(function (k) { keepMap[k.exId] = k; });
+    items.forEach(function (it) {
+      var ex = byId(it.exId);
+      var k = keepMap[it.exId];
+      if (k && ex) {
+        it.pinned = !!k.pinned || !!it.pinned;
+        it.anchor = !!(k.anchor && ex.pat !== 'hinge');
+        it.role = it.anchor ? 'anchor' : (isBase(ex) ? 'base' : 'iso');
+      } else {
+        it.pinned = false;
+        it.anchor = false;
+        if (ex) it.role = isBase(ex) ? 'base' : 'iso';
+      }
+      ctx.exUse[it.exId] = Math.max(1, ctx.exUse[it.exId] || 0);
+    });
+    return items;
+  }
+
+  function applyRirAndAnchorsAfterRotate(ts) {
+    var prog = S.program;
+    var rirFloor = 1;
+    try {
+      var lv = DSE.UserProfile.assess(S).level;
+      rirFloor = lv === 'beginner' ? 2 : (lv === 'intermediate' ? 1 : 0);
+    } catch (e) {}
+    prog.days.forEach(function (d) {
+      (d.items || []).forEach(function (it) {
+        var ex = byId(it.exId);
+        if (!DSE.validTrole(it.trole)) it.trole = DSE.troleFor(ex);
+        if (!isFinite(it.rir)) it.rir = rirForItem(ex, null, S);
+        it.rir = clamp(Math.max(Math.round(it.rir), rirFloor), 0, 3);
+      });
+    });
+    if (window.DSE && DSE.ProgramGenerator) {
+      DSE.ProgramGenerator.syncAnchors(prog);
+    }
+    prog.days.forEach(function (d) { d.items = orderItems(d.items); });
+  }
+
+  function rotateCurrentWeek(ts, advanceWeek) {
+    var prev = S.program;
+    if (!prev || !Array.isArray(prev.days) || !prev.days.length) return null;
+    var oldCyc = ensureCycle(ts);
+    var fromWeek = oldCyc.weekNum || 1;
+    var mode = prev.mode || S.buildMode || 'auto';
+    var ctx = newContext();
+    var usedLast = {};
+    prev.days.forEach(function (d) { (d.items || []).forEach(function (it) { usedLast[it.exId] = true; }); });
+    S.history.forEach(function (h) {
+      if (h.ts >= oldCyc.startedAt - 7 * 86400000) (h.entries || []).forEach(function (e) { usedLast[e.exId] = true; });
+    });
+    ctx.weekRotate = { now: ts, usedLast: usedLast };
+
+    var oldItemsByKey = {};
+    prev.days.forEach(function (d) { oldItemsByKey[d.key] = d.items.map(function (it) { return it.exId; }); });
+    var days = prev.days.map(function (d, i) {
+      var nd = { key: d.key, name: d.name, items: [] };
+      if (d.groups) nd.groups = d.groups.slice();
+      if (d.rp5) nd.rp5 = true;
+      ctx.dayIndex = i;
+      nd.items = buildRotatedDayItems(d, prev.days, mode, ctx);
+      return nd;
+    });
+    ctx.dayIndex = null;
+    finalizeWeekVolumeAndDuration(days);
+
+    S.program.days = days;
+    if (advanceWeek) {
+      S.program.cycle = { startedAt: ts + 1, weekNum: fromWeek + 1 };
+    }
+    applyRirAndAnchorsAfterRotate(ts);
+
+    var changes = days.map(function (d) {
+      var before = {};
+      (oldItemsByKey[d.key] || []).forEach(function (id) { before[id] = true; });
+      var added = d.items.filter(function (it) { return !before[it.exId]; }).map(function (it) { var ex = byId(it.exId); return ex ? ex.n : it.exId; });
+      return { key: d.key, name: d.name, added: added, count: added.length };
+    });
+    return { fromWeek: fromWeek, toWeek: advanceWeek ? fromWeek + 1 : fromWeek, days: days.length, changes: changes };
+  }
+
+  function rotateWeekNow() {
+    if (!S.program || !S.program.days || !S.program.days.length) return false;
+    if (S.program.deload) { generateProgram({ preserveAnchors: true }); return true; }
+    rotateCurrentWeek(Date.now(), false);
+    refreshQc(Date.now());
+    save();
+    return true;
+  }
+
+  function rotateDayNow(key) {
+    if (!S.program || !S.program.days) return false;
+    var d = S.program.days.filter(function (x) { return x.key === key; })[0];
+    if (!d) return false;
+    if (S.program.deload) { regenerateDay(key); return true; }
+    var mode = S.program.mode || S.buildMode || 'auto';
+    var ctx = newContext();
+    var usedLast = {};
+    (d.items || []).forEach(function (it) { usedLast[it.exId] = true; });
+    ctx.weekRotate = { now: Date.now(), usedLast: usedLast };
+    S.program.days.forEach(function (o) {
+      if (o === d) return;
+      (o.items || []).forEach(function (it) { ctx.exUse[it.exId] = (ctx.exUse[it.exId] || 0) + 1; });
+    });
+    ctx.dayIndex = S.program.days.indexOf(d);
+    var items = buildRotatedDayItems(d, S.program.days, mode, ctx);
+    ctx.dayIndex = null;
+    d.items = items;
+    adjustSingleDayVolumeDuration(d, S.program.days);
+    d.items = orderItems(d.items);
+    applyRirAndAnchorsAfterRotate(Date.now());
+    refreshQc(Date.now());
+    save();
+    return true;
   }
 
   function regenerateDay(key) {
@@ -3046,32 +3312,53 @@
     return out;
   }
 
+  function mondayStart(now) {
+    var d = new Date(isFinite(now) ? now : Date.now());
+    var start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    return start.getTime();
+  }
+
+  function ensureCycle(now) {
+    if (!S.program) return null;
+    if (!S.program.cycle || !isFinite(S.program.cycle.startedAt)) {
+      S.program.cycle = { startedAt: mondayStart(now), weekNum: 1 };
+    }
+    if (!isFinite(S.program.cycle.weekNum) || S.program.cycle.weekNum < 1) S.program.cycle.weekNum = 1;
+    return S.program.cycle;
+  }
+
   function weekCount() {
-    var n = 0, seen = {};
-    S.history.forEach(function (h) {
-      if (sameWeek(h.ts) && !seen[h.dayKey]) { seen[h.dayKey] = true; n++; }
-    });
+    var dk = doneKeysThisWeek(), n = 0;
+    if (S.program && Array.isArray(S.program.days) && S.program.days.length) {
+      var keys = {};
+      S.program.days.forEach(function (d) {
+        if (!keys[d.key]) { keys[d.key] = true; if (dk[d.key]) n++; }
+      });
+      return n;
+    }
+    Object.keys(dk).forEach(function (k) { if (dk[k]) n++; });
     return n;
   }
 
   function doneKeysThisWeek() {
     var seen = {};
-    S.history.forEach(function (h) { if (sameWeek(h.ts)) seen[h.dayKey] = true; });
+    var c = S.program && S.program.cycle;
+    if (c && isFinite(c.startedAt)) {
+      S.history.forEach(function (h) { if (h.ts >= c.startedAt) seen[h.dayKey] = true; });
+    } else {
+      S.history.forEach(function (h) { if (sameWeek(h.ts)) seen[h.dayKey] = true; });
+    }
     return seen;
   }
 
   function nextDay() {
     if (!S.program || !S.program.days.length) return null;
-    var counts = {};
-    S.history.slice(0, 15).forEach(function (h) { counts[h.dayKey] = (counts[h.dayKey] || 0) + 1; });
-    var last = S.history[0] ? S.history[0].dayKey : null;
-    var best = null, bestScore = 1e9;
-    S.program.days.forEach(function (d) {
-      var c = counts[d.key] || 0;
-      if (d.key === last) c += 0.5;
-      if (c < bestScore) { bestScore = c; best = d; }
-    });
-    return best || S.program.days[0];
+    var dk = doneKeysThisWeek();
+    for (var i = 0; i < S.program.days.length; i++) {
+      if (!dk[S.program.days[i].key]) return S.program.days[i];
+    }
+    return S.program.days[0];
   }
 
   /* ---------------- session ---------------- */
@@ -3311,6 +3598,27 @@
     if (!recEv) recEv = { code: 'normal', label: 'Норма', reasons: [], actions: [] };
     S.recovery = { code: recEv.code, label: recEv.label, score: recEv.score, at: ts };
 
+    var circleSummary = null;
+    try {
+      if (S.program && Array.isArray(S.program.days) && S.program.days.length && a.dayKey) {
+        var cyc = ensureCycle(ts);
+        var dks = doneKeysThisWeek();
+        var allDone = S.program.days.every(function (d) { return !!dks[d.key]; });
+        if (allDone) {
+          var fromW = cyc.weekNum || 1;
+          var dlSt = deloadState();
+          var isDl = !!(S.program.deload && dlSt && dlSt.active);
+          if (isDl) {
+            cyc.startedAt = ts + 1;
+            cyc.weekNum = fromW + 1;
+            circleSummary = { fromWeek: fromW, toWeek: fromW + 1, deloadKept: true, days: S.program.days.length, changes: [] };
+          } else {
+            circleSummary = rotateCurrentWeek(ts, true);
+          }
+        }
+      }
+    } catch (eCyc) { circleSummary = null; }
+
     refreshQc(ts);
     save();
     UI.summary = {
@@ -3325,6 +3633,7 @@
       applied: ar.applied || [],
       mode: ar.mode || 'recommend',
       recovery: recEv,
+      circle: circleSummary,
       adaptNotes: a.adaptNotes || []
     };
     if (navigator.vibrate) { try { navigator.vibrate([18, 45, 22]); } catch (e) {} }
@@ -4196,6 +4505,7 @@
     restFor: restFor, isBase: isBase, itemCap: itemCap,
     orderItems: orderItems, groupRank: groupRank, PAT_RANK: PAT_RANK,
     generateProgram: generateProgram, regenerateDay: regenerateDay, pruneProgram: pruneProgram,
+    rotateDayNow: rotateDayNow, rotateWeekNow: rotateWeekNow,
     weekVolume: weekVolume, weekFrequency: weekFrequency, volTarget: volTarget,
     VOL_TARGET: VOL_TARGET, muscleAffinity: muscleAffinity,
     needsDeload: needsDeload, deloadState: deloadState, startDeload: startDeload, endDeload: endDeload,

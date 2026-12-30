@@ -525,7 +525,7 @@
       '<div class="proghead">' + goalChip() +
       '<h1>Программа</h1>' +
       '<p class="sub">' + days.length + ' ' + DS.plural(days.length, 'тренировка', 'тренировки', 'тренировок') +
-      ' в неделю · сделано ' + week + ' из ' + days.length + '</p>' +
+      ' в неделю · неделя ' + ((S.program.cycle && S.program.cycle.weekNum) || 1) + ' · сделано ' + week + ' из ' + days.length + '</p>' +
       '<div class="weekdots">' + dots + '</div></div>' +
       banner +
       reviewNote() +
@@ -540,7 +540,7 @@
       '</div>' +
       '<p class="sub center mt-10">' +
       (S.buildMode === 'custom' ? 'Дни собраны по твоим группам мышц. ' : '') +
-      'Упражнения обновятся с учётом последних тренировок, веса останутся.</p>' +
+      'Когда закончишь все ' + days.length + ' тренировки круга — начнётся новая неделя: группы и 1 главная база останутся, остальные упражнения обновятся.</p>' +
       '</div>';
   }
 
@@ -781,8 +781,24 @@
       deloadButtons() + '</div>'
       : '';
 
+    var circleCard = '';
+    if (s.circle) {
+      var chRows = (s.circle.changes || []).map(function (c) {
+        return '<div class="pitem"><div class="prow"><div class="n"><b>' + DS.esc(c.name) + '</b></div>' +
+          '<span class="hint">новых: ' + c.count + '</span></div>' +
+          (c.added.length ? '<p class="hint pwhy">Добавлены: ' + DS.esc(c.added.join(', ')) + '</p>' : '') + '</div>';
+      }).join('');
+      circleCard = '<div class="note note-col" style="margin-bottom:14px"><div><b>Неделя ' + s.circle.fromWeek + ' закрыта — началась неделя ' + s.circle.toWeek + '!</b><br>' +
+        (s.circle.deloadKept
+          ? 'Идёт разгрузка: состав упражнений сохранён до конца разгрузки, отметки недели сброшены.'
+          : 'Галочки «сделано» сброшены. Группы мышц дней и 1 главная база на крупную группу оставлены, остальные упражнения заменены по ротации. Веса каждого упражнения запомнены.') +
+        '</div></div>' +
+        (!s.circle.deloadKept && chRows ? '<div class="sect"><span class="eyebrow">Что изменилось в днях</span><div class="card list">' + chRows + '</div></div>' : '');
+    }
+
     return hdr({ title: 'Тренировка' }) +
       '<div class="wrap pb-flat">' +
+      circleCard +
       '<div class="big-stat"><div class="v">' + DS.mins(s.duration) + '<span class="unit"> мин</span></div>' +
       '<div class="l">' + DS.esc(s.name) + '</div></div>' +
       '<div class="stats3">' +
@@ -1778,15 +1794,15 @@
         break;
 
       case 'regenDay':
-        DS.regenerateDay(UI.dayKey);
+        if (DS.rotateDayNow) DS.rotateDayNow(UI.dayKey); else DS.regenerateDay(UI.dayKey);
         render();
-        DS.toast('День пересобран: основные упражнения сохранены');
+        DS.toast('День обновлён: главная база и закреплённое оставлены, остальное заменено');
         break;
 
       case 'regen':
-        DS.generateProgram();
+        if (DS.rotateWeekNow) DS.rotateWeekNow(); else DS.generateProgram();
         render();
-        DS.toast('Программа пересобрана: веса и история сохранены');
+        DS.toast('Новые упражнения подобраны: группы и главная база сохранены, веса на месте');
         break;
 
       case 'refreshPlan':
