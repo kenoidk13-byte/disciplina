@@ -17,8 +17,10 @@ body{
   -webkit-font-smoothing:antialiased;overscroll-behavior:none;
 }
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
-button,a,[role=button]{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-input,textarea{font:inherit;color:inherit}
+button,a,[role=button],summary,img,svg{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+img{-webkit-user-drag:none}
+input,textarea,select{font:inherit;color:inherit}
+input,textarea,select{font-size:16px}
 input{caret-color:var(--acc)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 input:focus-visible{outline:none}
@@ -98,7 +100,7 @@ h2{font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
 
 /* chips */
 .chips{display:flex;gap:8px;overflow-x:auto;padding:0 18px 2px;margin:0 -18px;
-  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+  scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:0 0 auto;min-height:40px;display:inline-flex;align-items:center;padding:0 15px;border-radius:999px;
   border:1px solid var(--line);color:var(--mut);font-size:13.5px;white-space:nowrap;
@@ -531,7 +533,7 @@ button.ex-head{min-height:44px}
 .rpebtn{min-height:44px;min-width:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--s2);color:var(--txt);font-size:13px;display:inline-flex;align-items:center;justify-content:center}
 .rpebtn.on{border-color:rgba(201,255,61,.45);color:var(--acc)}
 .rperow{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
-.note-inp{display:block;width:100%;max-width:100%;box-sizing:border-box;min-height:44px;background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--txt);overflow-wrap:anywhere;font-size:14px;font-family:inherit;margin-top:10px}
+.note-inp{display:block;width:100%;max-width:100%;box-sizing:border-box;min-height:44px;background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--txt);overflow-wrap:anywhere;font-size:16px;font-family:inherit;margin-top:10px}
 .note-inp::placeholder{color:var(--mut2)}
 .why-ex,.qc-box{margin:12px 0;padding:0 14px;border:1px solid var(--line);border-radius:14px;background:var(--s1);min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
 .why-ex summary,.qc-box summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;font-size:14px;overflow-wrap:anywhere;list-style:none}
