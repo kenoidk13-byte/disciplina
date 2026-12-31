@@ -978,7 +978,7 @@ var D = (function () {
 
   /* Видимая версия в шапке. Каждая правка поднимает её на 0.01:
      v.1 → v.1.01 → … → v.1.10 → v.2 → v.2.01 и так далее. */
-  var VERSION = 'v.1.07';
+  var VERSION = 'v.1.16';
 
   function nextVersion(v) {
     var m = /^v\.(\d+)(?:\.(\d+))?$/.exec(v || '');

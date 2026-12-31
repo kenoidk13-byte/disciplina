@@ -53,10 +53,10 @@
   }
 
   function hdr(opts) {
+    opts = opts || {};
     return '<header class="hdr"><div class="pad hdr-in">' +
       (opts.back ? '<button class="back" data-act="back">' + IC.back + '<span>' + DS.esc(opts.back) + '</span></button>' : '') +
       (opts.mark ? '<div class="mark"><span class="mark-t">disciplina</span></div>' : '') +
-      (opts.mark ? '<span class="ver">alpha ' + D.VERSION + '</span>' : '') +
       (opts.title ? '<div class="hdr-t">' + DS.esc(opts.title) + '</div>' : '') +
       (opts.right || '') +
       '</div></header>';
@@ -194,7 +194,7 @@
       (edit ? '' : '<div class="steps"><i class="on"></i><i></i><i></i></div>') +
       '<div class="head-block">' +
       '<h1>' + (edit ? 'Твои упражнения' : 'Что тебе доступно?') + '</h1>' +
-      '<p class="sub">Отметь упражнения, которые умеешь делать и хочешь видеть в программе. Инвентарь можно отфильтровать.</p>' +
+      '<p class="sub">Отметь то, что реально будешь делать. По этим упражнениям соберётся программа.</p>' +
       '</div>' +
       '<div class="pick-filters">' + searchField() + chipsEquip() + chipsFilter() + '</div>' +
       '<div id="picklist">' + pickList() + '</div>' +
@@ -238,8 +238,8 @@
       '<div class="wrap">' +
       (edit ? '' : '<div class="steps"><i class="on"></i><i class="on"></i><i></i></div>') +
       '<div class="head-block">' +
-      '<h1>' + (edit ? 'Рабочие веса' : 'С какими весами?') + '</h1>' +
-      '<p class="sub">Укажи вес, с которым делаешь 8–10 повторов. Дальше программа сама будет его поднимать.</p>' +
+      '<h1>' + (edit ? 'Рабочие веса' : 'Рабочие веса') + '</h1>' +
+      '<p class="sub">Укажи вес на 8–10 повторов с запасом. Дальше программа будет вести прогрессию сама.</p>' +
       '</div>' +
       (blocks || '<div class="empty"><b>Нет упражнений</b><p>Вернись и выбери упражнения.</p></div>') +
       '</div>' +
@@ -260,7 +260,7 @@
     return hdr({ back: edit ? 'Настройки' : 'Назад' }) +
       '<div class="wrap">' +
       (edit ? '' : '<div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i></div>') +
-      '<div class="head-block"><h1>Какая цель?</h1><p class="sub">От цели зависит количество подходов, повторов и отдых. Программа рассчитывается минимум на 50 минут.</p></div>' +
+      '<div class="head-block"><h1>Цель</h1><p class="sub">От цели зависят подходы, повторы и отдых. Программа собирается минимум на 50 минут.</p></div>' +
       goalCard('mass') + goalCard('strength') + goalCard('relief') +
       goalCard('maintain') + goalCard('cut') +
       '<div class="sect"><span class="eyebrow">Тренировок в неделю</span><div class="seg">' + days + '</div></div>' +
@@ -277,31 +277,35 @@
     return '<span class="goalchip"><i></i>' + D.GOALS[S.goal].t + ' · ' + S.daysPerWeek + ' дн/нед</span>';
   }
 
-  function dayCard(day) {
+  function dayCard(day, opts) {
+    opts = opts || {};
     var done = !!DS.doneKeysThisWeek()[day.key];
     var next = DS.nextDay();
     var isNext = next && next.key === day.key && !done;
     var minutes = Math.round(DS.daySeconds(day.items) / 60);
+    var hero = !!opts.hero;
 
-    var rows = day.items.map(function (it) {
+    var rows = day.items.map(function (it, idx) {
       var ex = DS.byId(it.exId);
       if (!ex) return '';
       var w = DS.weightFor(it.exId);
-      return '<li><span class="ex-n">' + (it.anchor ? '<span class="anchor-tag">якорь</span>' : '') + DS.esc(ex.n) + '</span>' +
-        '<span class="ex-w">' + it.sets + '×' + it.lo + '–' + it.hi + ' · <b>' + DS.kg(w) + '</b></span></li>';
+      return '<li><span class="ex-num num">' + (idx + 1) + '</span><span class="ex-n">' + DS.esc(ex.n) + '</span>' +
+        '<span class="ex-m">' + it.sets + '×' + it.lo + '–' + it.hi + (w ? ' · ' + DS.kg(w) : '') + '</span></li>';
     }).join('');
 
-    return '<article class="day ' + (done ? 'done' : '') + '">' +
-      '<div class="day-h">' +
-      '<span class="day-k">' + (done ? IC.check : DS.esc(day.key)) + '</span>' +
-      '<div class="day-t"><h2>' + DS.esc(day.name) + '</h2>' +
-      '<p>' + day.items.length + ' ' + DS.plural(day.items.length, 'упражнение', 'упражнения', 'упражнений') +
-      ' · ~' + minutes + ' мин' + (isNext ? ' · <span class="acc">следующая</span>' : '') + '</p></div>' +
-      '</div>' +
+    var status = done ? '<span class="day-status done">Сделано</span>' : (isNext ? '<span class="day-status next">Следующая</span>' : '<span class="day-status">В плане</span>');
+    var btnLabel = done ? 'Открыть тренировку' : (isNext ? 'Начать тренировку' : 'Открыть день');
+    var sub = (day.groups && day.groups.length ? DS.customDayName(day.groups) + ' · ' : '') +
+      day.items.length + ' ' + DS.plural(day.items.length, 'упражнение', 'упражнения', 'упражнений') + ' · ~' + minutes + ' мин';
+
+    return '<article class="day ' + (hero ? 'hero ' : '') + (done ? 'done' : '') + (isNext ? ' next' : '') + '">' +
+      '<div class="day-h"><div class="day-k">' + (done ? IC.check : day.key) + '</div>' +
+      '<div class="day-t"><div class="day-topline">' + status + '</div><h2>' + DS.esc(day.name) + '</h2>' +
+      '<div class="meta">' + DS.esc(sub) + '</div></div></div>' +
       '<ul class="exlist">' + rows + '</ul>' +
-      '<div class="day-a">' +
-      '<button class="btn" data-act="start" data-key="' + DS.esc(day.key) + '">Начать</button>' +
-      '<button class="btn ghost" data-act="editDay" data-key="' + DS.esc(day.key) + '">Изменить</button>' +
+      '<div class="day-a ' + (hero ? 'day-a-hero' : '') + '">' +
+      '<button class="btn' + (hero ? '' : ' ghost') + '" data-act="start" data-key="' + day.key + '">' + btnLabel + '</button>' +
+      '<button class="btn ghost" data-act="editDay" data-key="' + day.key + '">Состав дня</button>' +
       '</div></article>';
   }
 
@@ -336,7 +340,7 @@
           '<span class="vol-t">' + t[0] + '–' + t[1] + '</span></div>');
       });
       if (!rows2.length) return '';
-      return '<details class="vol vol-fact" open><summary><span class="eyebrow">' +
+      return '<details class="vol vol-fact"><summary><span class="eyebrow">' +
         (mode === 'fact7' ? 'Объём: факт за 7 дней' : 'Объём: факт блока (в нед.)') + '</span>' +
         '<span class="vol-sum' + (norm2 === total2 ? ' ok' : '') + '">' + norm2 + ' из ' + total2 + ' в норме</span></summary>' +
         '<div class="vol-body">' + volTabs() + rows2.join('') +
@@ -362,7 +366,7 @@
         '<span class="vol-t">' + t[0] + '–' + t[1] + '</span></div>');
     });
     if (!rows.length) return '';
-    return '<details class="vol" open><summary><span class="eyebrow">Объём недели</span>' +
+    return '<details class="vol"><summary><span class="eyebrow">Объём недели</span>' +
       '<span class="vol-sum' + (norm === total ? ' ok' : '') + '">' + norm + ' из ' + total + ' в норме</span></summary>' +
       '<div class="vol-body">' + volTabs() + rows.join('') +
       '<p class="hint">Подходы на мышцу за неделю, косвенная работа от базы учтена. Ориентир 10–20; при 2 днях цель ниже, чтобы уложиться в 50–70 минут. × — сколько раз мышца нагружается за неделю. Переключись на «Факт», чтобы сравнить с выполненными подходами.</p>' +
@@ -471,8 +475,10 @@
       qcBits.push('<p class="hint">debug: прямых=' + String(prog.debug.directSets) + ', минут=' + String(prog.debug.minutes) + ', режим=' + escNr(prog.debug.autoMode) + '</p>');
     }
     var pend = Array.isArray(S.adaptPending) ? S.adaptPending.length : 0;
-    return '<div class="sect" data-block="adapt">' +
-      '<span class="eyebrow">Как адаптировать</span>' +
+    var recCount = pend ? '<span class="vol-sum">' + String(pend) + ' ждут</span>' : '<span class="vol-sum ok">настроено</span>';
+    return '<details class="vol adapt-panel" data-block="adapt"><summary><span class="eyebrow">Адаптация и план</span>' + recCount + '</summary>' +
+      '<div class="vol-body">' +
+      '<p class="hint flat">Как программа реагирует на твои тренировки.</p>' +
       autoModeCards(mode) +
       recBadge +
       (pend ? '<p class="hint">Ждут твоего решения: ' + String(pend) + '</p>' : '') +
@@ -481,7 +487,7 @@
       '<div class="note-actions">' +
       '<button type="button" class="btn ghost sm btn44" data-act="nav" data-to="adaptlog">Журнал адаптации</button>' +
       '<button type="button" class="btn ghost sm btn44" data-act="nav" data-to="planhistory">История версий плана</button>' +
-      '</div></div>';
+      '</div></div></details>';
   }
 
   function whyExerciseBlock(day) {
@@ -504,7 +510,7 @@
     if (!S.program || !S.program.days.length) {
       return hdr({ mark: true, right: '<button class="iconbtn" data-act="nav" data-to="settings">' + IC.gear + '</button>' }) +
         '<div class="wrap"><div class="proghead">' + goalChip() + '<h1>Программа</h1></div>' +
-        '<div class="empty"><b>Программы пока нет</b><p>Выбери упражнения — и я соберу первую программу.</p></div>' +
+        '<div class="empty"><b>Программы пока нет</b><p>Выбери упражнения — и соберу первую программу.</p></div>' +
         '<div class="actions"><button class="btn" data-act="openPick">Выбрать упражнения</button></div></div>';
     }
 
@@ -519,28 +525,39 @@
     var dots = days.map(function (d) {
       return '<span class="' + (DS.doneKeysThisWeek()[d.key] ? 'done' : '') + '"></span>';
     }).join('');
+    var next = DS.nextDay();
+    var nextKey = next ? next.key : (days[0] && days[0].key);
+    var ordered = days.slice().sort(function (a, b) {
+      if (a.key === nextKey) return -1;
+      if (b.key === nextKey) return 1;
+      return 0;
+    });
+    var heroDay = ordered[0];
+    var restDays = ordered.slice(1);
+    var allDone = week >= days.length;
 
-    return hdr({ mark: true, right: '<button class="iconbtn" data-act="nav" data-to="settings">' + IC.gear + '</button>' }) +
+    return hdr({ mark: true, right: '<button class="iconbtn" data-act="nav" data-to="settings" aria-label="Настройки">' + IC.gear + '</button>' }) +
       '<div class="wrap">' +
-      '<div class="proghead">' + goalChip() +
-      '<h1>Программа</h1>' +
-      '<p class="sub">' + days.length + ' ' + DS.plural(days.length, 'тренировка', 'тренировки', 'тренировок') +
-      ' в неделю · неделя ' + ((S.program.cycle && S.program.cycle.weekNum) || 1) + ' · сделано ' + week + ' из ' + days.length + '</p>' +
-      '<div class="weekdots">' + dots + '</div></div>' +
+      '<div class="proghead home-head">' + goalChip() +
+      '<h1>' + (allDone ? 'Круг закрыт' : 'Программа') + '</h1>' +
+      '<p class="sub">' + (allDone
+        ? 'Все ' + days.length + ' ' + DS.plural(days.length, 'тренировка', 'тренировки', 'тренировок') + ' на этой неделе выполнены. Можно открыть любую или дождаться новой недели.'
+        : 'Неделя ' + ((S.program.cycle && S.program.cycle.weekNum) || 1) + ' · сделано ' + week + ' из ' + days.length) + '</p>' +
+      '<div class="weekdots" aria-label="Прогресс недели">' + dots + '</div></div>' +
       banner +
       reviewNote() +
       cutNote() +
       shortNote +
+      '<div class="sect home-days"><span class="eyebrow">' + (allDone ? 'Тренировки недели' : 'Сегодня') + '</span>' +
+      dayCard(heroDay, { hero: true }) +
+      (restDays.length ? '<div class="stack-s day-stack">' + restDays.map(function (d) { return dayCard(d, { hero: false }); }).join('') + '</div>' : '') +
+      '</div>' +
       volumePanel() +
       adaptPanel() +
-      days.map(dayCard).join('') +
-      '<div class="actions">' +
-      '<button class="btn ghost" data-act="regen">Пересобрать программу</button>' +
-      '<button class="btn ghost" data-act="openBuilder">Сборка дней по группам</button>' +
+      '<div class="home-more">' +
+      '<button class="btn ghost sm" data-act="regen">Пересобрать программу</button>' +
+      '<button class="btn ghost sm" data-act="openBuilder">Настроить дни</button>' +
       '</div>' +
-      '<p class="sub center mt-10">' +
-      (S.buildMode === 'custom' ? 'Дни собраны по твоим группам мышц. ' : '') +
-      'Когда закончишь все ' + days.length + ' тренировки круга — начнётся новая неделя: группы останутся, одна база может повториться (но не каждую неделю), остальные упражнения обновятся.</p>' +
       '</div>';
   }
 
@@ -558,7 +575,7 @@
       var ex = DS.byId(it.exId);
       if (!ex) return '';
       return '<div class="wrow">' +
-        '<div class="wrow-n"><b>' + (it.anchor ? '<span class="anchor-tag">якорь</span>' : '') +
+        '<div class="wrow-n"><b><span class="wrow-num num">' + (i + 1) + '</span>' +
         (it.pinned ? '<span class="pin-tag">закреплено</span>' : '') + DS.esc(ex.n) + '</b><i>' +
         it.sets + '×' + it.lo + '–' + it.hi + ' · ' + D.GROUP[ex.g] + ' · ' + DS.kg(DS.weightFor(it.exId)) + '</i></div>' +
         '<button class="iconbtn pinbtn' + (it.pinned ? ' on' : '') + '" data-act="togglePin" data-idx="' + i + '" aria-label="Закрепить в плане" title="Закрепить — не менять при пересборке">' + IC.pin + '</button>' +
@@ -594,7 +611,7 @@
     return hdr({ back: UI.builderBack === 'program' ? 'Программа' : 'Настройки' }) +
       '<div class="wrap pb-nav">' +
       '<div class="head-block"><h1>Сборка дней</h1>' +
-      '<p class="sub">«Авто» — готовые схемы. «Сам» — ты задаёшь группы мышц на каждый день, упражнения подбираются под них.</p></div>' +
+      '<p class="sub">«Авто» — готовая схема. «Сам» — ты задаёшь группы мышц на каждый день, упражнения подберутся под них.</p></div>' +
       modeBlock() +
       (S.buildMode === 'custom' ? builderDays() : '') +
       '</div>' +
@@ -796,7 +813,7 @@
         (!s.circle.deloadKept && chRows ? '<div class="sect"><span class="eyebrow">Что изменилось в днях</span><div class="card list">' + chRows + '</div></div>' : '');
     }
 
-    return hdr({ title: 'Тренировка' }) +
+    return hdr({ title: 'Результат' }) +
       '<div class="wrap pb-flat">' +
       circleCard +
       '<div class="big-stat"><div class="v">' + DS.mins(s.duration) + '<span class="unit"> мин</span></div>' +
@@ -1092,7 +1109,7 @@
     if (!S.history.length) {
       return hdr({ mark: true, right: '<button class="iconbtn" data-act="nav" data-to="settings">' + IC.gear + '</button>' }) +
         '<div class="wrap"><div class="proghead"><h1>История</h1></div>' +
-        '<div class="empty"><b>Пока пусто</b><p>Проведи первую тренировку — здесь появятся результаты и прогресс весов.</p></div></div>';
+        '<div class="empty"><b>Пока пусто</b><p>Проведи первую тренировку — здесь появится история и прогресс.</p></div></div>';
     }
 
     var totalVol = 0;
